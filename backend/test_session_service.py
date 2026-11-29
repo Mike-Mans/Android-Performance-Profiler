@@ -16,6 +16,7 @@ class PhoneResultTests(unittest.TestCase):
     battery = '"name","sample_count","first_offset_ns","last_offset_ns","first_value","last_value","delta","mean_value"\n'
     rss = '"upid","pid","process_name","offset_ns","rss_bytes"\n'
     bounds = '"start_ts","end_ts"\n1000,1900\n'
+    start = '"upid","pid","process_name","start_offset_ns"\n'
 
     def setUp(self):
         self.store = SessionStore()
@@ -27,7 +28,7 @@ class PhoneResultTests(unittest.TestCase):
     def run_capture(self, output, details=None):
         # Same order as the queries in SessionService._run().
         outputs = [output, self.details if details is None else details, self.bins, self.battery,
-                   self.rss, self.bounds]
+                   self.rss, self.bounds, self.start]
         with (
             patch.object(self.service, "_capture", return_value=self.path),
             patch.object(self.service, "_snapshot_battery"),  # no adb in unit tests
@@ -44,6 +45,7 @@ class PhoneResultTests(unittest.TestCase):
         self.assertEqual(self.service.get_results(self.session.id), {
             "cpu": self.summary, "cpu_details": self.details, "cpu_bins": self.bins,
             "battery": self.battery, "rss": self.rss, "trace_bounds": self.bounds,
+            "target_start": self.start,
         })
 
     def test_details_failure_keeps_cpu_summary(self):
@@ -51,6 +53,7 @@ class PhoneResultTests(unittest.TestCase):
         self.assertEqual(self.service.get_results(self.session.id), {
             "cpu": self.summary, "cpu_details_error": "details unavailable", "cpu_bins": self.bins,
             "battery": self.battery, "rss": self.rss, "trace_bounds": self.bounds,
+            "target_start": self.start,
         })
 
     def test_unparseable_phone_result_never_marks_session_done(self):

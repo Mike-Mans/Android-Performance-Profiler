@@ -8,19 +8,24 @@ android-profiler/
 │   └── run.schema.json
 ├── on_device/
 │   ├── cpu_mem.pbtxt
-│   └── cpu.sql
+│   └── *.sql
 ├── scripts/
 │   └── build_trace_processor.sh
-├── bridge/
+├── backend/
 │   ├── requirements.txt
-│   ├── main.py
+│   ├── server.py
+│   ├── session_service.py
+│   ├── sessions.py
 │   └── adb.py
-└── app/
+└── app/                      (Gradle project)
     └── .../profiler/
         ├── MainActivity.kt
-        ├── Api.kt
+        ├── HistoryScreen.kt
+        ├── Runs.kt
         ├── Db.kt
-        └── Analysis.kt
+        ├── Api.kt
+        ├── Analysis.kt
+        └── charts and parsers (TimeSeries, LineChart, Memory, Energy, CpuDetails, ...)
 ```
 
 ## Where each part runs
@@ -28,8 +33,8 @@ android-profiler/
 | Folder | Runs on | As |
 |---|---|---|
 | `app/` | Phone | Normal sandboxed app |
-| `on_device/` | Phone | Shell user, pushed by bridge |
-| `bridge/` | Laptop | ADB host |
+| `on_device/` | Phone | Shell user, sent by the backend |
+| `backend/` | Laptop | ADB host |
 | `scripts/` | Laptop | One-time build/setup |
 | `schema/` | Both | Shared contract |
 | `docs/` | Neither | Reports and notes |
@@ -43,37 +48,49 @@ Setup and run steps. How to pair the phone, build and push the Trace Processor b
 Checkpoint reports (Week 1, 3, 5), the final report, and notes on which metrics work on which phone.
 
 ### `schema/run.schema.json`
-JSON Schema for one run record: device, target package, labels, trace config version, measurements, missing metrics, inference. The bridge must send data that matches it. The APK must parse data that matches it. Exports from the APK follow it too. Change this file first whenever the data shape changes.
+JSON Schema (version 1) of the run history the APK exports: device, target, labels (workload, screen state, network, charging, launch, trace config), summary measurements, and the reason for every missing value. The same fields are the columns of the APK's SQLite table and of the CSV export. Change this file first whenever the run record changes.
 
 ### `on_device/cpu_mem.pbtxt`
 Perfetto trace config. Declares which data sources to record (starting with `linux.ftrace` `sched_switch`, later `linux.process_stats`, `android.power`) and buffer size. The bridge pipes it to `perfetto` on the phone over stdin, because SELinux may block reading configs from `/data/local/tmp`.
 
-### `on_device/cpu.sql`
-PerfettoSQL query. Joins `sched`, `thread` and `process` and sums `dur` per process to get CPU-seconds. The bridge pushes it to the phone, and `trace_processor_shell` runs it there against the trace. Output is a small CSV. Add one `.sql` file per new metric.
+### `on_device/*.sql`
+PerfettoSQL queries. The backend replaces `__PACKAGE__` with the target, writes each query to the phone, and `trace_processor_shell` runs it there against the trace; each output is a small CSV relayed under the query's name. `cpu.sql` (CPU summary), `cpu_details.sql` (per process and thread), `cpu_bins.sql` (one-second bins), `rss.sql`, `trace_bounds.sql`, `battery.sql` (battery counters and power rails), `process_start.sql` (creation time of the target's processes, for the cold-start label). A new query is one `.sql` file plus one line in `SessionService._run`.
 
 ### `scripts/build_trace_processor.sh`
 Clones Perfetto at a pinned commit and cross-compiles `trace_processor_shell` for ARM64 in release mode. Runs on the laptop. The output binary is gitignored. Pinning the commit keeps query results reproducible.
 
-### `bridge/requirements.txt`
-Python dependencies: FastAPI, Uvicorn, and a JSON Schema validator.
+### `backend/requirements.txt`
+Python dependencies: FastAPI, Uvicorn and Pydantic.
 
-### `bridge/main.py`
-FastAPI app. Defines the routes the APK calls: `/health`, `/devices`, `/packages`, `/sessions`, `/sessions/{id}/results`. Checks the API token. Tracks active sessions in memory. Validates outgoing results against `schema/run.schema.json`. Never computes metrics itself.
+### `backend/server.py`
+FastAPI app. Routes the APK calls: `/health`, `/devices`, `/devices/connect` (wireless pairing and connecting), `/packages`, `/sessions`, `/sessions/{id}`, `/sessions/{id}/stop`, `/sessions/{id}/results`, `/sessions/{id}/meminfo`, `/sessions/{id}/battery`. Listens on 127.0.0.1 by default; there is no API token. Never computes metrics itself.
 
-### `bridge/adb.py`
+### `backend/session_service.py`
+Lifecycle of one session in a background thread: start Perfetto, sample `dumpsys meminfo`, take battery snapshots, stop early on request, run the on-device queries, and keep their raw output.
+
+### `backend/sessions.py`
+In-memory session store with the session state machine. Sessions are lost when the backend restarts; the APK's history is the permanent record.
+
+### `backend/adb.py`
 The only file that calls `subprocess`. Wraps a fixed set of ADB commands: list packages, push files, start `perfetto`, run `trace_processor_shell`, run `dumpsys`. Validates package names before use. Never passes raw input from the APK into a shell command.
 
 ### `app/.../MainActivity.kt`
-Compose UI. Connect to bridge, pick target app, set labels, start/stop a run, add workload markers, view history and charts. Split into separate screen files once it gets too long.
+Compose UI. Pick the target app, choose the workload and optional screen label, start/stop a run, and show its results and charts. Saves every finished, stopped or failed run to the history.
 
-### `app/.../Api.kt`
-Retrofit/OkHttp client for the bridge routes. Holds the bridge address and token. Defines Kotlin types matching `schema/run.schema.json`.
+### `app/.../HistoryScreen.kt`
+The saved runs: list, details with charts redrawn from the saved raw data, delete, and JSON/CSV export through the system "save as" picker.
+
+### `app/.../Runs.kt`
+The run record (`schema/run.schema.json`): builds it from the backend responses, with a reason for every missing value, and writes the JSON and CSV exports.
 
 ### `app/.../Db.kt`
-Room database. Tables for runs, metrics (with provenance and "unsupported" state) and workload markers, plus the DAO queries. The database file lives in the app's private storage on the phone, not in the repo.
+The `runs` table on Android's built-in SQLite, and the raw-response files kept per run. Both live in the app's private storage on the phone, not in the repo.
+
+### `app/.../Api.kt`
+Minimal HTTP client (HttpURLConnection) for the backend routes, at `http://127.0.0.1:9095` through `adb reverse`.
 
 ### `app/.../Analysis.kt`
-Parses the CSV results, computes features (CPU intensity, bursts, memory change), compares runs against baselines, and applies rule-based behavior inference. Keeps measured values separate from inferred labels.
+Parses the CPU summary CSV. Behavior inference (Week 5) is not implemented yet.
 
 ## Added later
 - `fixtures/`: small known-good trace and expected CSVs for offline tests (around Week 3).

@@ -1,5 +1,8 @@
 package com.example.profiler
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -17,11 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.Instant
 import java.util.Locale
+import java.util.UUID
 
 // Recording runs until the user stops it, or at most this long.
 private const val MAX_DURATION_S = 120
@@ -36,11 +43,82 @@ private enum class Workload(val label: String, val instructions: String) {
 private fun runKey(serial: String, target: String, workload: Workload): String =
     "$serial/$target/${workload.name}"
 
+/** What is known about a run when it starts; saved to the history when it ends. */
+private data class PendingRun(
+    val runId: String,
+    val createdAt: String,
+    val device: DeviceInfo,
+    val packageName: String,
+    val workload: String,
+    val screenState: String?,
+    val network: String?,
+    val requestedDurationS: Int,
+)
+
+/** The phone's active network type, or null if it cannot be read. */
+private fun currentNetwork(context: Context): String? = runCatching {
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+    val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return "none"
+    when {
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+        else -> "other"
+    }
+}.getOrNull()
+
+internal fun networkLabel(network: String?): String = when (network) {
+    "wifi" -> "Wi-Fi"
+    "cellular" -> "Cellular"
+    "ethernet" -> "Ethernet"
+    "none" -> "No network"
+    "other" -> "Other"
+    else -> "Unknown"
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Profiler() } } }
+    }
+
+    /**
+     * Save a finished, stopped or failed run to the local history: its raw bridge responses
+     * as a file, its summary as a database row. Returns a message for the screen; a failure
+     * to save is reported, never thrown, so it cannot hide the run's own result.
+     */
+    private suspend fun saveRun(
+        db: RunDb, run: PendingRun, status: RunStatus, error: String?,
+        session: JSONObject?, results: JSONObject?, meminfo: JSONObject?, battery: JSONObject?,
+    ): String = withContext(Dispatchers.IO) {
+        try {
+            val rawFile = if (session == null && results == null && meminfo == null && battery == null) null
+            else RunFiles.save(applicationContext, run.runId, JSONObject()
+                .put("session", session ?: JSONObject.NULL)
+                .put("results", results ?: JSONObject.NULL)
+                .put("meminfo", meminfo ?: JSONObject.NULL)
+                .put("battery", battery ?: JSONObject.NULL))
+            db.insert(buildRunRecord(RunInput(
+                runId = run.runId,
+                createdAt = run.createdAt,
+                status = status,
+                error = error,
+                device = run.device,
+                packageName = run.packageName,
+                workload = run.workload,
+                screenState = run.screenState,
+                network = run.network,
+                requestedDurationS = run.requestedDurationS,
+                session = session,
+                results = results,
+                meminfo = meminfo,
+                battery = battery,
+                rawFile = rawFile,
+            )))
+            "Saved to history"
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { "Could not save this run to the history: ${e.message}" }
     }
 
     @Composable
@@ -71,6 +149,13 @@ class MainActivity : ComponentActivity() {
         var stopRequested by remember { mutableStateOf(false) }
         var recordingStartedAt by remember { mutableStateOf<Long?>(null) }
         var recordingSeconds by remember { mutableIntStateOf(0) }
+        val runDb = remember { RunDb(applicationContext) }
+        var deviceInfo by remember { mutableStateOf<DeviceInfo?>(null) }
+        var screenState by rememberSaveable { mutableStateOf<String?>(null) }
+        var networkNow by remember { mutableStateOf(currentNetwork(applicationContext)) }
+        var pendingRun by remember { mutableStateOf<PendingRun?>(null) }
+        var saveMessage by remember { mutableStateOf<String?>(null) }
+        var showHistory by rememberSaveable { mutableStateOf(false) }
 
         LaunchedEffect(refresh) {
             try {
@@ -79,13 +164,14 @@ class MainActivity : ComponentActivity() {
                     .filter { it.getString("state") == "device" }
                 val connected = online.singleOrNull()
                 serial = connected?.getString("serial")
+                deviceInfo = connected?.let { runCatching { readDeviceInfo(it) }.getOrNull() }
                 device = when {
                     connected != null -> connected.optString("model", "Android phone") + " • USB bridge"
                     online.isNotEmpty() -> "Connect only one authorized device for this demo"
                     else -> "No authorized device"
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { serial = null; device = "USB bridge unavailable" }
+            catch (_: Exception) { serial = null; deviceInfo = null; device = "USB bridge unavailable" }
         }
 
         // Installed packages of the connected device, for the target picker.
@@ -101,10 +187,12 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(sessionId) {
             val id = sessionId ?: return@LaunchedEffect
+            var lastSession: JSONObject? = null
             try {
                 val deadline = SystemClock.elapsedRealtime() + MAX_DURATION_S * 1000L + ANALYSIS_TIMEOUT_MS
                 while (SystemClock.elapsedRealtime() < deadline) {
                     val session = Api.request("/sessions/$id")
+                    lastSession = session
                     status = when (session.getString("state")) {
                         "pending" -> "Preparing"
                         "capturing" -> {
@@ -137,6 +225,13 @@ class MainActivity : ComponentActivity() {
                             catch (e: Exception) { batteryError = e.message ?: "Battery request failed"; null }
                             latestMetrics = metrics
                             resultCsv = csv
+                            // Save before sessionId is cleared: clearing it cancels this effect.
+                            pendingRun?.let { run ->
+                                val runStatus = if (stopRequested) RunStatus.STOPPED else RunStatus.DONE
+                                saveMessage = saveRun(runDb, run, runStatus, null,
+                                    session, metrics, latestMeminfo, latestBattery)
+                            }
+                            pendingRun = null
                             "Complete"
                         }
                         "failed" -> error(session.optString("error", "Recording failed"))
@@ -147,7 +242,15 @@ class MainActivity : ComponentActivity() {
                 }
                 error("Timed out waiting for the result")
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status = "Failed"; errorMessage = e.message; sessionId = null }
+            catch (e: Exception) {
+                status = "Failed"; errorMessage = e.message
+                pendingRun?.let { run ->
+                    saveMessage = saveRun(runDb, run, RunStatus.FAILED, e.message ?: "Recording failed",
+                        lastSession, null, null, null)
+                }
+                pendingRun = null
+                sessionId = null
+            }
         }
 
         val busy = starting || sessionId != null
@@ -158,9 +261,15 @@ class MainActivity : ComponentActivity() {
                     ?.let(::readCpuSummary)
             }
         }
+        // The history replaces this screen; a running session keeps being polled above.
+        if (showHistory) {
+            HistoryScreen(runDb, applicationContext, onBack = { showHistory = false })
+            return
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Performance Profiler", style = MaterialTheme.typography.headlineMedium)
+            OutlinedButton(onClick = { showHistory = true }) { Text("Run history") }
             Text(device)
             if (serial == null) TextButton(onClick = { refresh++ }) { Text("Reconnect") }
             PackagePicker(
@@ -184,6 +293,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Text(workload.instructions, style = MaterialTheme.typography.bodyMedium)
+            // Optional label: whether the screen stayed on during the recording.
+            Text("Screen during recording (optional)", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(null to "Not specified", "on" to "On", "off" to "Off").forEach { (value, label) ->
+                    FilterChip(
+                        selected = screenState == value,
+                        onClick = { screenState = value },
+                        label = { Text(label) },
+                        enabled = !busy,
+                    )
+                }
+            }
+            Text("Network: ${networkLabel(networkNow)} · recorded automatically when the run starts",
+                style = MaterialTheme.typography.bodySmall)
             Button(enabled = serial != null && !busy && target.isNotBlank() && targetInstalled, onClick = {
                 val selected = serial ?: return@Button
                 val requestedTarget = target.trim()
@@ -192,6 +315,18 @@ class MainActivity : ComponentActivity() {
                 latestMetrics = null; latestMeminfo = null; meminfoError = null
                 latestBattery = null; batteryError = null
                 stopRequested = false; recordingStartedAt = null; recordingSeconds = 0
+                networkNow = currentNetwork(applicationContext)
+                val run = PendingRun(
+                    runId = UUID.randomUUID().toString(),
+                    createdAt = Instant.now().toString(),
+                    device = deviceInfo ?: DeviceInfo(selected, null, null, null, null, null),
+                    packageName = requestedTarget,
+                    workload = requestedWorkload.name.lowercase(Locale.US),
+                    screenState = screenState,
+                    network = networkNow,
+                    requestedDurationS = MAX_DURATION_S,
+                )
+                pendingRun = run; saveMessage = null
                 scope.launch {
                     try {
                         val response = Api.request("/sessions", JSONObject()
@@ -200,7 +335,13 @@ class MainActivity : ComponentActivity() {
                         submittedWorkload = requestedWorkload
                         sessionId = response.getString("id")
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { status = "Failed"; errorMessage = e.message }
+                    catch (e: Exception) {
+                        status = "Failed"; errorMessage = e.message
+                        // The session was never created; the attempt is still kept in the history.
+                        saveMessage = saveRun(runDb, run, RunStatus.FAILED, e.message ?: "Could not start the run",
+                            null, null, null, null)
+                        pendingRun = null
+                    }
                     finally { starting = false }
                 }
             }) { Text("Start recording (up to ${MAX_DURATION_S / 60} min)") }
@@ -229,6 +370,7 @@ class MainActivity : ComponentActivity() {
                     MAX_DURATION_S / 60, MAX_DURATION_S % 60))
             }
             errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            saveMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (cpuByWorkload.values.any { it != null }) {
                 CpuComparison(cpuByWorkload)
             }

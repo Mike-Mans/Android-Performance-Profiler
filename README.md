@@ -32,8 +32,9 @@ ADB reverse tunnel, then restores the original power setting and removes
 the tunnel it added. For a manual replay, deploy the binary to
 `/data/local/tmp/pp_week1_trace_processor` (mode 755), run
 `adb reverse tcp:9095 tcp:9095`, install the APK, and tap Start. Return to the
-profiler after using the target app. Wireless transport, persistent history,
-early Stop, and behavior inference are outside this fixed-duration demo.
+profiler after using the target app. Wireless ADB, early Stop and the run
+history have been added since this demo (see below); behavior inference is not
+implemented yet.
 Do not expose this unauthenticated demo service on the LAN.
 
 ## Using the backend API (`/docs`)
@@ -139,3 +140,22 @@ computer from the paired devices list on that screen.
 Known limits of the emulator test: it exercises pairing, connecting and the
 backend logic, but not a real Wi-Fi link (latency, dropped connections, a
 changing IP or port, mDNS discovery).
+
+## Run history and export
+
+Every run that ends (done, stopped early or failed) is saved on the phone by the
+APK: a summary row in a SQLite database and the raw backend responses in a file,
+both in the app's private storage. The backend keeps sessions only in memory, so
+the APK's history is the permanent record.
+
+- **Run history** on the main screen lists the runs; open one to see its labels,
+  its measurements (or "Unsupported" with the reason), and its charts.
+- **Export JSON** / **Export CSV** save the whole history through the system
+  "save as" picker. JSON follows `schema/run.schema.json`; CSV has one row per run.
+- Labels: workload and screen state are chosen by the user (screen is optional);
+  network and charging are recorded automatically; `launch` comes from the trace
+  (`on_device/process_start.sql`): `cold_start_observed` when the target's main
+  process was created during the recording, `already_running` when it existed at
+  the start.
+
+Uninstalling the APK deletes the history; export it first.

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Mike-Mans/Android-Performance-Profiler/schema/run.schema.json",
+  "title": "Run history export",
+  "description": "Runs exported from the APK's local history. The APK is the permanent store; the backend keeps sessions only in memory. Every measurement is either a value or null, and a null value has its reason in `unsupported`. Never a stand-in zero.",
+  "type": "object",
+  "required": ["schema_version", "exported_at", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "exported_at": { "type": "string", "format": "date-time" },
+    "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } }
+  },
+  "$defs": {
+    "run": {
+      "type": "object",
+      "required": [
+        "run_id", "session_id", "created_at", "status", "error", "device", "target",
+        "labels", "requested_duration_s", "measurements", "unsupported", "provenance"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "run_id": { "type": "string", "description": "UUID assigned by the APK when it saves the run." },
+        "session_id": { "type": ["string", "null"], "description": "Backend session id. Null if the session was never created." },
+        "created_at": { "type": "string", "format": "date-time", "description": "When the run was started, UTC." },
+        "status": {
+          "enum": ["done", "stopped", "failed"],
+          "description": "done: ran for its full duration. stopped: ended early by the user, recorded part analyzed. failed: no usable result; see error."
+        },
+        "error": { "type": ["string", "null"] },
+        "device": {
+          "type": "object",
+          "required": ["serial", "manufacturer", "model", "android_version", "sdk", "abi"],
+          "additionalProperties": false,
+          "properties": {
+            "serial": { "type": "string" },
+            "manufacturer": { "type": ["string", "null"] },
+            "model": { "type": ["string", "null"] },
+            "android_version": { "type": ["string", "null"] },
+            "sdk": { "type": ["integer", "null"] },
+            "abi": { "type": ["string", "null"] }
+          }
+        },
+        "target": {
+          "type": "object",
+          "required": ["package", "uid"],
+          "additionalProperties": false,
+          "properties": {
+            "package": { "type": ["string", "null"], "description": "Null for a whole-device baseline run." },
+            "uid": { "type": ["integer", "null"] }
+          }
+        },
+        "labels": {
+          "type": "object",
+          "required": ["workload", "screen_state", "network", "charging", "launch", "trace_config", "trace_config_sha256"],
+          "additionalProperties": false,
+          "properties": {
+            "workload": { "enum": ["idle", "active"], "description": "Chosen by the user." },
+            "screen_state": {
+              "enum": ["on", "off", null],
+              "description": "Optional, declared by the user: whether the screen stayed on during the recording. Null when not specified."
+            },
+            "network": {
+              "enum": ["wifi", "cellular", "ethernet", "none", "other", null],
+              "description": "Read automatically by the APK when the run starts. Null if it could not be read."
+            },
+            "charging": {
+              "type": ["boolean", "null"],
+              "description": "From dumpsys battery before and after the run: true if plugged in at either point. Null if unknown."
+            },
+            "launch": {
+              "enum": ["cold_start_observed", "already_running", "not_running", "unknown", null],
+              "description": "From the trace: the target's main process (name equal to the package). cold_start_observed: the process was created during the recording. already_running: it existed when the recording began. not_running: it does not appear in the trace. unknown: the query failed or the run failed. Null for a baseline run without a target."
+            },
+            "trace_config": { "type": "string", "description": "Perfetto config file name, e.g. cpu_mem.pbtxt." },
+            "trace_config_sha256": { "type": ["string", "null"], "description": "Hash of the config as sent, so runs recorded with different configs are never compared as equals." }
+          }
+        },
+        "requested_duration_s": { "type": "integer", "minimum": 1 },
+        "measurements": {
+          "type": "object",
+          "required": [
+            "trace_span_ns", "cpu_ns", "process_count", "slice_count",
+            "rss_peak_bytes", "pss_peak_kib", "charge_used_mah", "app_estimate_mah"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "trace_span_ns": { "type": ["integer", "null"], "minimum": 0, "description": "Length of the recorded trace." },
+            "cpu_ns": { "type": ["integer", "null"], "minimum": 0, "description": "CPU time of the target's processes (package and :subprocesses), or the whole device for a baseline run." },
+            "process_count": { "type": ["integer", "null"], "minimum": 0 },
+            "slice_count": { "type": ["integer", "null"], "minimum": 0, "description": "Scheduling slices counted in cpu_ns." },
+            "rss_peak_bytes": { "type": ["integer", "null"], "minimum": 0, "description": "Highest RSS sample (Perfetto process_stats) of the target's main process." },
+            "pss_peak_kib": { "type": ["integer", "null"], "minimum": 0, "description": "Highest TOTAL PSS of the target's main process across the dumpsys meminfo snapshots." },
+            "charge_used_mah": { "type": ["number", "null"], "description": "Device-wide, measured: drop of the battery charge counter (batt.charge_uah) over the trace. Not per app." },
+            "app_estimate_mah": { "type": ["number", "null"], "description": "Per app, estimated: batterystats power model for the target UID since the reset at the start of the run." }
+          }
+        },
+        "unsupported": {
+          "type": "object",
+          "description": "For each null measurement or label: why it has no value, e.g. {\"charge_used_mah\": \"phone was charging\"}.",
+          "additionalProperties": { "type": "string" }
+        },
+        "provenance": {
+          "type": "object",
+          "required": ["analysis_location", "trace_path", "raw_file"],
+          "additionalProperties": false,
+          "properties": {
+            "analysis_location": { "const": "android_shell", "description": "Trace Processor SQL ran on the phone." },
+            "trace_path": { "type": ["string", "null"], "description": "The .pftrace on the phone, under shell-owned storage. The APK cannot read it; recorded for reference only." },
+            "raw_file": { "type": ["string", "null"], "description": "File in the APK's private storage holding the raw bridge responses (query CSVs, meminfo and battery snapshots), used to redraw this run's charts. Not included in exports." }
+          }
+        }
+      }
+    }
+  }
+}
