@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +46,12 @@ private enum class Workload(val label: String, val instructions: String) {
 
 private fun runKey(serial: String, target: String, workload: Workload): String =
     "$serial/$target/${workload.name}"
+
+/** Pages of the bottom navigation bar. */
+private enum class Tab(val label: String, val icon: ImageVector) {
+    SESSION("Session", Icons.Filled.PlayArrow),
+    HISTORY("History", Icons.AutoMirrored.Filled.List),
+}
 
 /** What is known about a run when it starts; saved to the history when it ends. */
 private data class PendingRun(
@@ -84,7 +94,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Save a finished, stopped or failed run to the local history: its raw bridge responses
+     * Save a finished or failed run to the local history: its raw bridge responses
      * as a file, its summary as a database row. Returns a message for the screen; a failure
      * to save is reported, never thrown, so it cannot hide the run's own result.
      */
@@ -155,7 +165,7 @@ class MainActivity : ComponentActivity() {
         var networkNow by remember { mutableStateOf(currentNetwork(applicationContext)) }
         var pendingRun by remember { mutableStateOf<PendingRun?>(null) }
         var saveMessage by remember { mutableStateOf<String?>(null) }
-        var showHistory by rememberSaveable { mutableStateOf(false) }
+        var tab by rememberSaveable { mutableStateOf(Tab.SESSION) }
 
         LaunchedEffect(refresh) {
             try {
@@ -227,8 +237,9 @@ class MainActivity : ComponentActivity() {
                             resultCsv = csv
                             // Save before sessionId is cleared: clearing it cancels this effect.
                             pendingRun?.let { run ->
-                                val runStatus = if (stopRequested) RunStatus.STOPPED else RunStatus.DONE
-                                saveMessage = saveRun(runDb, run, runStatus, null,
+                                // Done whether it reached the time limit or was stopped: the
+                                // recorded length is saved as trace_span_ns.
+                                saveMessage = saveRun(runDb, run, RunStatus.DONE, null,
                                     session, metrics, latestMeminfo, latestBattery)
                             }
                             pendingRun = null
@@ -261,153 +272,167 @@ class MainActivity : ComponentActivity() {
                     ?.let(::readCpuSummary)
             }
         }
-        // The history replaces this screen; a running session keeps being polled above.
-        if (showHistory) {
-            HistoryScreen(runDb, applicationContext, onBack = { showHistory = false })
-            return
-        }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Performance Profiler", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = { showHistory = true }) { Text("Run history") }
-            Text(device)
-            if (serial == null) TextButton(onClick = { refresh++ }) { Text("Reconnect") }
-            PackagePicker(
-                value = target,
-                onValueChange = { target = it },
-                packages = packages,
-                loadError = packagesError,
-                enabled = !busy && serial != null,
-                onRetry = { packagesReload++ },
-            )
-            // Once the list is known, only an installed package can be started.
-            val targetInstalled = packages?.any { it.name == target.trim() } ?: true
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Workload.entries.forEach { condition ->
-                    FilterChip(
-                        selected = workload == condition,
-                        onClick = { workload = condition },
-                        label = { Text(condition.label) },
-                        enabled = !busy,
+        // Bottom navigation: the recording screen and the run history. The session
+        // above keeps being polled whichever tab is shown.
+        Scaffold(bottomBar = {
+            NavigationBar {
+                Tab.entries.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item,
+                        onClick = { tab = item },
+                        icon = { Icon(item.icon, contentDescription = null) },
+                        label = { Text(item.label) },
                     )
                 }
             }
-            Text(workload.instructions, style = MaterialTheme.typography.bodyMedium)
-            // Optional label: whether the screen stayed on during the recording.
-            Text("Screen during recording (optional)", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(null to "Not specified", "on" to "On", "off" to "Off").forEach { (value, label) ->
-                    FilterChip(
-                        selected = screenState == value,
-                        onClick = { screenState = value },
-                        label = { Text(label) },
-                        enabled = !busy,
-                    )
-                }
-            }
-            Text("Network: ${networkLabel(networkNow)} · recorded automatically when the run starts",
-                style = MaterialTheme.typography.bodySmall)
-            Button(enabled = serial != null && !busy && target.isNotBlank() && targetInstalled, onClick = {
-                val selected = serial ?: return@Button
-                val requestedTarget = target.trim()
-                val requestedWorkload = workload
-                starting = true; status = "Starting"; errorMessage = null; resultCsv = null
-                latestMetrics = null; latestMeminfo = null; meminfoError = null
-                latestBattery = null; batteryError = null
-                stopRequested = false; recordingStartedAt = null; recordingSeconds = 0
-                networkNow = currentNetwork(applicationContext)
-                val run = PendingRun(
-                    runId = UUID.randomUUID().toString(),
-                    createdAt = Instant.now().toString(),
-                    device = deviceInfo ?: DeviceInfo(selected, null, null, null, null, null),
-                    packageName = requestedTarget,
-                    workload = requestedWorkload.name.lowercase(Locale.US),
-                    screenState = screenState,
-                    network = networkNow,
-                    requestedDurationS = MAX_DURATION_S,
-                )
-                pendingRun = run; saveMessage = null
-                scope.launch {
-                    try {
-                        val response = Api.request("/sessions", JSONObject()
-                            .put("serial", selected).put("package", requestedTarget).put("duration_s", MAX_DURATION_S))
-                        submittedTarget = requestedTarget
-                        submittedWorkload = requestedWorkload
-                        sessionId = response.getString("id")
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        status = "Failed"; errorMessage = e.message
-                        // The session was never created; the attempt is still kept in the history.
-                        saveMessage = saveRun(runDb, run, RunStatus.FAILED, e.message ?: "Could not start the run",
-                            null, null, null, null)
-                        pendingRun = null
-                    }
-                    finally { starting = false }
-                }
-            }) { Text("Start recording (up to ${MAX_DURATION_S / 60} min)") }
-            if (sessionId != null && (status == "Preparing" || status == "Recording on phone")) {
-                // The trace recorded so far is kept and analyzed as usual.
-                Button(enabled = !stopRequested, onClick = {
-                    val id = sessionId ?: return@Button
-                    stopRequested = true
-                    scope.launch {
-                        try { Api.request("/sessions/$id/stop", JSONObject()) }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { stopRequested = false; errorMessage = e.message }
-                    }
-                }) { Text(if (stopRequested) "Stopping…" else "Stop recording") }
-            }
-            if (busy && status == "Recording on phone") {
-                OutlinedButton(onClick = {
-                    val intent = packageManager.getLaunchIntentForPackage(submittedTarget)
-                    if (intent != null) startActivity(intent)
-                    else errorMessage = "Open the target from your Android launcher."
-                }) { Text("Open target app") }
-            }
-            Text(status, style = MaterialTheme.typography.titleLarge)
-            if (busy && status == "Recording on phone") {
-                Text(String.format(Locale.US, "%d:%02d / %d:%02d", recordingSeconds / 60, recordingSeconds % 60,
-                    MAX_DURATION_S / 60, MAX_DURATION_S % 60))
-            }
-            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            saveMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (cpuByWorkload.values.any { it != null }) {
-                CpuComparison(cpuByWorkload)
-            }
-            result?.let { cpu ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${submittedWorkload.label} run", style = MaterialTheme.typography.titleMedium)
-                        Text(submittedTarget)
-                        if (cpu.slices == 0L) Text("No target CPU activity observed")
-                        else {
-                            Text(String.format(Locale.US, "%.9f CPU seconds", cpu.ns / 1e9),
-                                style = MaterialTheme.typography.titleLarge)
-                            Text(String.format(Locale.US, "%,d ns • %,d slices • %d processes",
-                                cpu.ns, cpu.slices, cpu.processes))
+        }) { innerPadding ->
+            Box(Modifier.fillMaxSize().padding(innerPadding)) {
+                when (tab) {
+                    Tab.HISTORY -> HistoryScreen(runDb, applicationContext)
+                    Tab.SESSION -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Performance Profiler", style = MaterialTheme.typography.headlineMedium)
+                        Text(device)
+                        if (serial == null) TextButton(onClick = { refresh++ }) { Text("Reconnect") }
+                        PackagePicker(
+                            value = target,
+                            onValueChange = { target = it },
+                            packages = packages,
+                            loadError = packagesError,
+                            enabled = !busy && serial != null,
+                            onRetry = { packagesReload++ },
+                        )
+                        // Once the list is known, only an installed package can be started.
+                        val targetInstalled = packages?.any { it.name == target.trim() } ?: true
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Workload.entries.forEach { condition ->
+                                FilterChip(
+                                    selected = workload == condition,
+                                    onClick = { workload = condition },
+                                    label = { Text(condition.label) },
+                                    enabled = !busy,
+                                )
+                            }
                         }
-                        Text(String.format(Locale.US, "Trace span: %.3f seconds", cpu.spanNs / 1e9))
-                        Text("Computed on Android")
+                        Text(workload.instructions, style = MaterialTheme.typography.bodyMedium)
+                        // Optional label: whether the screen stayed on during the recording.
+                        Text("Screen during recording (optional)", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(null to "Not specified", "on" to "On", "off" to "Off").forEach { (value, label) ->
+                                FilterChip(
+                                    selected = screenState == value,
+                                    onClick = { screenState = value },
+                                    label = { Text(label) },
+                                    enabled = !busy,
+                                )
+                            }
+                        }
+                        Text("Network: ${networkLabel(networkNow)} · recorded automatically when the run starts",
+                            style = MaterialTheme.typography.bodySmall)
+                        Button(enabled = serial != null && !busy && target.isNotBlank() && targetInstalled, onClick = {
+                            val selected = serial ?: return@Button
+                            val requestedTarget = target.trim()
+                            val requestedWorkload = workload
+                            starting = true; status = "Starting"; errorMessage = null; resultCsv = null
+                            latestMetrics = null; latestMeminfo = null; meminfoError = null
+                            latestBattery = null; batteryError = null
+                            stopRequested = false; recordingStartedAt = null; recordingSeconds = 0
+                            networkNow = currentNetwork(applicationContext)
+                            val run = PendingRun(
+                                runId = UUID.randomUUID().toString(),
+                                createdAt = Instant.now().toString(),
+                                device = deviceInfo ?: DeviceInfo(selected, null, null, null, null, null),
+                                packageName = requestedTarget,
+                                workload = requestedWorkload.name.lowercase(Locale.US),
+                                screenState = screenState,
+                                network = networkNow,
+                                requestedDurationS = MAX_DURATION_S,
+                            )
+                            pendingRun = run; saveMessage = null
+                            scope.launch {
+                                try {
+                                    val response = Api.request("/sessions", JSONObject()
+                                        .put("serial", selected).put("package", requestedTarget).put("duration_s", MAX_DURATION_S))
+                                    submittedTarget = requestedTarget
+                                    submittedWorkload = requestedWorkload
+                                    sessionId = response.getString("id")
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    status = "Failed"; errorMessage = e.message
+                                    // The session was never created; the attempt is still kept in the history.
+                                    saveMessage = saveRun(runDb, run, RunStatus.FAILED, e.message ?: "Could not start the run",
+                                        null, null, null, null)
+                                    pendingRun = null
+                                }
+                                finally { starting = false }
+                            }
+                        }) { Text("Start recording (up to ${MAX_DURATION_S / 60} min)") }
+                        if (sessionId != null && (status == "Preparing" || status == "Recording on phone")) {
+                            // The trace recorded so far is kept and analyzed as usual.
+                            Button(enabled = !stopRequested, onClick = {
+                                val id = sessionId ?: return@Button
+                                stopRequested = true
+                                scope.launch {
+                                    try { Api.request("/sessions/$id/stop", JSONObject()) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { stopRequested = false; errorMessage = e.message }
+                                }
+                            }) { Text(if (stopRequested) "Stopping…" else "Stop recording") }
+                        }
+                        if (busy && status == "Recording on phone") {
+                            OutlinedButton(onClick = {
+                                val intent = packageManager.getLaunchIntentForPackage(submittedTarget)
+                                if (intent != null) startActivity(intent)
+                                else errorMessage = "Open the target from your Android launcher."
+                            }) { Text("Open target app") }
+                        }
+                        Text(status, style = MaterialTheme.typography.titleLarge)
+                        if (busy && status == "Recording on phone") {
+                            Text(String.format(Locale.US, "%d:%02d / %d:%02d", recordingSeconds / 60, recordingSeconds % 60,
+                                MAX_DURATION_S / 60, MAX_DURATION_S % 60))
+                        }
+                        errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        saveMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (cpuByWorkload.values.any { it != null }) {
+                            CpuComparison(cpuByWorkload)
+                        }
+                        result?.let { cpu ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${submittedWorkload.label} run", style = MaterialTheme.typography.titleMedium)
+                                    Text(submittedTarget)
+                                    if (cpu.slices == 0L) Text("No target CPU activity observed")
+                                    else {
+                                        Text(String.format(Locale.US, "%.9f CPU seconds", cpu.ns / 1e9),
+                                            style = MaterialTheme.typography.titleLarge)
+                                        Text(String.format(Locale.US, "%,d ns • %,d slices • %d processes",
+                                            cpu.ns, cpu.slices, cpu.processes))
+                                    }
+                                    Text(String.format(Locale.US, "Trace span: %.3f seconds", cpu.spanNs / 1e9))
+                                    Text("Computed on Android")
+                                }
+                            }
+                        }
+                        latestMetrics?.let { metrics ->
+                            val spanNs = result?.spanNs ?: return@let
+                            CpuTimeline(remember(metrics) { readMetricTable(metrics, "cpu_bins") }, spanNs)
+                            MemoryTimeline(
+                                rss = remember(metrics) { readMetricTable(metrics, "rss") },
+                                bounds = remember(metrics) { readMetricTable(metrics, "trace_bounds") },
+                                meminfo = latestMeminfo,
+                                meminfoError = meminfoError,
+                                spanNs = spanNs,
+                            )
+                            EnergyCard(
+                                table = remember(metrics) { readMetricTable(metrics, "battery") },
+                                battery = latestBattery,
+                                batteryError = batteryError,
+                                spanNs = spanNs,
+                            )
+                            CpuDetails(remember(metrics) { readMetricTable(metrics, "cpu_details") })
+                        }
                     }
                 }
-            }
-            latestMetrics?.let { metrics ->
-                val spanNs = result?.spanNs ?: return@let
-                CpuTimeline(remember(metrics) { readMetricTable(metrics, "cpu_bins") }, spanNs)
-                MemoryTimeline(
-                    rss = remember(metrics) { readMetricTable(metrics, "rss") },
-                    bounds = remember(metrics) { readMetricTable(metrics, "trace_bounds") },
-                    meminfo = latestMeminfo,
-                    meminfoError = meminfoError,
-                    spanNs = spanNs,
-                )
-                EnergyCard(
-                    table = remember(metrics) { readMetricTable(metrics, "battery") },
-                    battery = latestBattery,
-                    batteryError = batteryError,
-                    spanNs = spanNs,
-                )
-                CpuDetails(remember(metrics) { readMetricTable(metrics, "cpu_details") })
             }
         }
     }

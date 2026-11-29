@@ -1,9 +1,6 @@
 package com.example.profiler
 
 import android.content.Context
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,7 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,7 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,9 +44,6 @@ import java.util.Locale
 private val TIME_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US).withZone(ZoneId.systemDefault())
 
-private val EXPORT_NAME_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US).withZone(ZoneId.systemDefault())
-
 private fun formatTime(createdAt: String): String =
     runCatching { TIME_FORMAT.format(Instant.parse(createdAt)) }.getOrDefault(createdAt)
 
@@ -55,15 +55,37 @@ private fun launchLabel(launch: String?): String = when (launch) {
     else -> "No target"
 }
 
-private fun statusLabel(status: RunStatus): String = when (status) {
-    RunStatus.DONE -> "Done"
-    RunStatus.STOPPED -> "Stopped early"
+private val DONE_COLOR = Color(0xFF2E7D32)  // green: run done
+
+/** "Done · recorded 42.3 s" or "Failed". */
+private fun statusText(run: RunRecord): String = when (run.status) {
+    RunStatus.DONE -> run.measurements.traceSpanNs?.let { "Done · recorded ${formatDuration(it)}" } ?: "Done"
     RunStatus.FAILED -> "Failed"
+}
+
+private fun formatDuration(ns: Long): String {
+    val seconds = ns / 1e9
+    return if (seconds < 60) String.format(Locale.US, "%.1f s", seconds)
+    else String.format(Locale.US, "%d:%04.1f", (seconds / 60).toInt(), seconds % 60)
+}
+
+/** Start time, then the status in green (done) or red (failed). */
+@Composable
+private fun StatusLine(run: RunRecord, style: TextStyle) {
+    Row {
+        Text("${formatTime(run.createdAt)} · ", style = style)
+        Text(
+            statusText(run),
+            style = style,
+            fontWeight = FontWeight.SemiBold,
+            color = if (run.status == RunStatus.DONE) DONE_COLOR else MaterialTheme.colorScheme.error,
+        )
+    }
 }
 
 /** The saved runs, newest first; tapping one opens its details. */
 @Composable
-internal fun HistoryScreen(db: RunDb, context: Context, onBack: () -> Unit) {
+internal fun HistoryScreen(db: RunDb, context: Context) {
     var reload by remember { mutableIntStateOf(0) }
     var runs by remember { mutableStateOf<List<RunRecord>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -78,34 +100,16 @@ internal fun HistoryScreen(db: RunDb, context: Context, onBack: () -> Unit) {
         }
     }
 
-    // Export through the system "save as" picker: no storage permission needed.
-    val scope = rememberCoroutineScope()
-    var exportMessage by remember { mutableStateOf<String?>(null) }
-    fun writeExport(uri: Uri?, content: () -> String) {
-        if (uri == null) return  // the user cancelled the picker
-        scope.launch {
-            exportMessage = try {
-                withContext(Dispatchers.IO) {
-                    val stream = context.contentResolver.openOutputStream(uri) ?: error("could not open the file")
-                    stream.use { it.write(content().toByteArray(Charsets.UTF_8)) }
-                }
-                val count = runs.orEmpty().size
-                "Exported $count ${if (count == 1) "run" else "runs"}"
-            } catch (e: Exception) {
-                "Export failed: ${e.message}"
-            }
-        }
-    }
-    val jsonExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
-        writeExport(it) { exportJson(runs.orEmpty(), Instant.now().toString()) }
-    }
-    val csvExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {
-        writeExport(it) { exportCsv(runs.orEmpty()) }
-    }
+    // One export flow (options dialog, then "save as") for the list and the details.
+    val exporter = rememberRunExporter(context)
+    RunExportDialog(exporter)
+    // Selection mode on the list: tap rows to choose which runs to export.
+    var selecting by remember { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
 
     val open = selected
     if (open != null) {
-        RunDetails(db, context, open, onBack = { selected = null }, onDeleted = { selected = null; reload++ })
+        RunDetails(db, context, open, exporter, onBack = { selected = null }, onDeleted = { selected = null; reload++ })
         return
     }
 
@@ -113,45 +117,64 @@ internal fun HistoryScreen(db: RunDb, context: Context, onBack: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TextButton(onClick = onBack) { Text("← Back to recording") }
         Text("Run history", style = MaterialTheme.typography.headlineMedium)
         loadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val list = runs
         when {
             list == null -> Text("Loading…")
-            list.isEmpty() -> Text("No runs saved yet. Finished, stopped and failed runs appear here.")
+            list.isEmpty() -> Text("No runs saved yet. Finished and failed runs appear here.")
             else -> {
                 Text("${list.size} ${if (list.size == 1) "run" else "runs"} · stored on this phone")
-                val stamp = remember { EXPORT_NAME_FORMAT.format(Instant.now()) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { jsonExport.launch("profiler-runs-$stamp.json") }) { Text("Export JSON") }
-                    OutlinedButton(onClick = { csvExport.launch("profiler-runs-$stamp.csv") }) { Text("Export CSV") }
+                if (!selecting) {
+                    OutlinedButton(onClick = { selecting = true; chosen = emptySet() }) { Text("Export…") }
+                } else {
+                    Text("Select the runs to export · ${chosen.size} selected")
+                    val all = chosen.size == list.size
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = chosen.isNotEmpty(), onClick = {
+                            // Selection mode ends once the export is confirmed, not on cancel.
+                            exporter.open(list.filter { it.runId in chosen }) { selecting = false; chosen = emptySet() }
+                        }) { Text("Export") }
+                        TextButton(onClick = { chosen = if (all) emptySet() else list.map { it.runId }.toSet() }) {
+                            Text(if (all) "Select none" else "Select all")
+                        }
+                        TextButton(onClick = { selecting = false; chosen = emptySet() }) { Text("Cancel") }
+                    }
                 }
-                Text("JSON: every field of every run (schema/run.schema.json). CSV: one row per run. " +
-                    "Raw responses stay on the phone.", style = MaterialTheme.typography.bodySmall)
-                exportMessage?.let { Text(it) }
-                for (run in list) RunRow(run) { selected = run }
+                exporter.message?.let { Text(it) }
+                for (run in list) {
+                    RunRow(run, selecting, run.runId in chosen) {
+                        if (selecting) chosen = if (run.runId in chosen) chosen - run.runId else chosen + run.runId
+                        else selected = run
+                    }
+                }
             }
         }
     }
 }
 
+/** One run in the list. In selection mode it shows a checkbox and a tap toggles it. */
 @Composable
-private fun RunRow(run: RunRecord, onClick: () -> Unit) {
+private fun RunRow(run: RunRecord, selecting: Boolean, checked: Boolean, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${formatTime(run.createdAt)} · ${statusLabel(run.status)}",
-                style = MaterialTheme.typography.labelLarge)
-            Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.titleMedium)
-            val cpu = run.measurements.cpuNs?.let(::formatCpuTime) ?: "CPU unavailable"
-            Text("${run.labels.workload.replaceFirstChar { it.uppercase() }} · ${launchLabel(run.labels.launch)} · $cpu")
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selecting) Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusLine(run, MaterialTheme.typography.labelLarge)
+                Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.titleMedium)
+                val cpu = run.measurements.cpuNs?.let(::formatCpuTime) ?: "CPU unavailable"
+                Text("${run.labels.workload.replaceFirstChar { it.uppercase() }} · ${launchLabel(run.labels.launch)} · $cpu")
+            }
         }
     }
 }
 
 /** Everything saved for one run, and its charts redrawn from the raw file. */
 @Composable
-private fun RunDetails(db: RunDb, context: Context, run: RunRecord, onBack: () -> Unit, onDeleted: () -> Unit) {
+private fun RunDetails(
+    db: RunDb, context: Context, run: RunRecord, exporter: RunExporter,
+    onBack: () -> Unit, onDeleted: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var raw by remember(run.runId) { mutableStateOf<JSONObject?>(null) }
     var rawLoaded by remember(run.runId) { mutableStateOf(false) }
@@ -169,7 +192,7 @@ private fun RunDetails(db: RunDb, context: Context, run: RunRecord, onBack: () -
     ) {
         TextButton(onClick = onBack) { Text("← All runs") }
         Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.headlineSmall)
-        Text("${formatTime(run.createdAt)} · ${statusLabel(run.status)}")
+        StatusLine(run, MaterialTheme.typography.bodyLarge)
         run.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
         fun reason(name: String) = run.unsupported[name]?.let { "Unsupported · $it" } ?: "Unavailable"
@@ -226,8 +249,12 @@ private fun RunDetails(db: RunDb, context: Context, run: RunRecord, onBack: () -
         run.tracePath?.let {
             Text("Trace on the phone: $it", style = MaterialTheme.typography.bodySmall)
         }
+        exporter.message?.let { Text(it) }
         deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete this run") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { exporter.open(listOf(run)) }) { Text("Export this run") }
+            OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete this run") }
+        }
     }
 
     if (confirmDelete) {

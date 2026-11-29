@@ -75,7 +75,7 @@ In-memory session store with the session state machine. Sessions are lost when t
 The only file that calls `subprocess`. Wraps a fixed set of ADB commands: list packages, push files, start `perfetto`, run `trace_processor_shell`, run `dumpsys`. Validates package names before use. Never passes raw input from the APK into a shell command.
 
 ### `app/.../MainActivity.kt`
-Compose UI. Pick the target app, choose the workload and optional screen label, start/stop a run, and show its results and charts. Saves every finished, stopped or failed run to the history.
+Compose UI. Pick the target app, choose the workload and optional screen label, start/stop a run, and show its results and charts. Saves every finished or failed run to the history.
 
 ### `app/.../HistoryScreen.kt`
 The saved runs: list, details with charts redrawn from the saved raw data, delete, and JSON/CSV export through the system "save as" picker.

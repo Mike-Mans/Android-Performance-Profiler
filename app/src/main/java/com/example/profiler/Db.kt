@@ -100,7 +100,7 @@ private fun readRun(c: Cursor): RunRecord {
         runId = string("run_id")!!,
         sessionId = string("session_id"),
         createdAt = string("created_at")!!,
-        status = RunStatus.entries.first { it.value == string("status") },
+        status = RunStatus.fromStored(string("status")),
         error = string("error"),
         device = DeviceInfo(
             serial = string("device_serial")!!,

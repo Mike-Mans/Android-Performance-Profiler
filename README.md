@@ -148,7 +148,7 @@ changing IP or port, mDNS discovery).
 
 ## Run history and export
 
-Every run that ends (done, stopped early or failed) is saved on the phone by the
+Every run that ends (done or failed) is saved on the phone by the
 APK: a summary row in a SQLite database and the raw backend responses in a file,
 both in the app's private storage. The backend keeps sessions only in memory, so
 the APK's history is the permanent record.

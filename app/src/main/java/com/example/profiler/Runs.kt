@@ -9,7 +9,19 @@ internal const val RUN_SCHEMA_VERSION = 1
 /** The Perfetto config the bridge records with (backend/session_service.py). */
 internal const val TRACE_CONFIG_NAME = "cpu_mem.pbtxt"
 
-internal enum class RunStatus(val value: String) { DONE("done"), STOPPED("stopped"), FAILED("failed") }
+/** done: the recording ended (time limit or Stop) and was analyzed. failed: no usable result. */
+internal enum class RunStatus(val value: String) {
+    DONE("done"), FAILED("failed");
+
+    companion object {
+        /** Rows saved before "stopped" was folded into "done" still read as done. */
+        fun fromStored(value: String?): RunStatus = when (value) {
+            "done", "stopped" -> DONE
+            "failed" -> FAILED
+            else -> error("unknown run status: $value")
+        }
+    }
+}
 
 internal data class DeviceInfo(
     val serial: String,
@@ -89,7 +101,7 @@ internal fun readDeviceInfo(device: JSONObject): DeviceInfo = DeviceInfo(
 )
 
 /**
- * Build the record of a finished, stopped or failed run from the bridge responses.
+ * Build the record of a finished or failed run from the bridge responses.
  * Pure: does no I/O, so the same function works on fresh data and on a saved raw file.
  */
 internal fun buildRunRecord(input: RunInput): RunRecord {
@@ -275,12 +287,19 @@ internal fun RunRecord.toExportJson(): JSONObject = JSONObject()
         .put("trace_path", tracePath.orNull())
         .put("raw_file", rawFile.orNull()))
 
-/** The whole export file: {"schema_version", "exported_at", "runs": [...]}. */
-internal fun exportJson(runs: List<RunRecord>, exportedAt: String): String = JSONObject()
-    .put("schema_version", RUN_SCHEMA_VERSION)
-    .put("exported_at", exportedAt)
-    .put("runs", JSONArray(runs.map { it.toExportJson() }))
-    .toString(2)
+/**
+ * The whole export file: {"schema_version", "exported_at", "runs": [...]}. With [raw]
+ * (run id -> saved raw responses), each run also gets a "raw" field; null when a run
+ * has no saved raw file.
+ */
+internal fun exportJson(runs: List<RunRecord>, exportedAt: String, raw: Map<String, JSONObject?>? = null): String =
+    JSONObject()
+        .put("schema_version", RUN_SCHEMA_VERSION)
+        .put("exported_at", exportedAt)
+        .put("runs", JSONArray(runs.map { run ->
+            run.toExportJson().also { if (raw != null) it.put("raw", raw[run.runId] ?: JSONObject.NULL) }
+        }))
+        .toString(2)
 
 /** One row per run, with the same flat columns as the database table. */
 internal fun exportCsv(runs: List<RunRecord>): String = buildString {

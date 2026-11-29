@@ -24,8 +24,8 @@
         "session_id": { "type": ["string", "null"], "description": "Backend session id. Null if the session was never created." },
         "created_at": { "type": "string", "format": "date-time", "description": "When the run was started, UTC." },
         "status": {
-          "enum": ["done", "stopped", "failed"],
-          "description": "done: ran for its full duration. stopped: ended early by the user, recorded part analyzed. failed: no usable result; see error."
+          "enum": ["done", "failed"],
+          "description": "done: the recording ended (time limit or Stop) and was analyzed; its length is measurements.trace_span_ns. failed: no usable result; see error."
         },
         "error": { "type": ["string", "null"] },
         "device": {
@@ -99,6 +99,10 @@
           "type": "object",
           "description": "For each null measurement or label: why it has no value, e.g. {\"charge_used_mah\": \"phone was charging\"}.",
           "additionalProperties": { "type": "string" }
+        },
+        "raw": {
+          "type": ["object", "null"],
+          "description": "Present only when the export includes raw data: the backend responses saved for this run (session, results with one CSV per query, meminfo and battery snapshots). Null if the run has no saved raw file."
         },
         "provenance": {
           "type": "object",
