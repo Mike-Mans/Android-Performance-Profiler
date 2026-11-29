@@ -440,3 +440,16 @@ def disconnect(address: str, adb_path: str = "adb") -> bool:
             return False
         raise
     return "no such device" not in output
+
+
+def reverse(serial: str, device_port: int, host_port: int, adb_path: str = "adb") -> None:
+    """Forward device_port on the phone to host_port on this computer (`adb reverse`).
+
+    Lets an app on the phone reach the backend at 127.0.0.1:device_port while the
+    backend only listens on the computer's loopback. Running it again for the same
+    port replaces the earlier rule. Raises AdbError if adb refuses.
+    """
+    for port in (device_port, host_port):
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise ValueError(f"invalid port: {port!r}")
+    run_adb(["-s", serial, "reverse", f"tcp:{device_port}", f"tcp:{host_port}"], adb_path)

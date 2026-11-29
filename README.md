@@ -91,6 +91,11 @@ the connect port changes whenever Wireless debugging is switched off and on.
 The pairing code works once: if the response has `"paired": true` but
 `"connected": false`, retry without the two pairing fields.
 
+After connecting, the backend runs `adb reverse tcp:9095 tcp:<backend port>` on
+the phone, so the APK can reach the backend without any manual step. If that
+fails the phone is still connected: the response has `"reverse": false` and the
+reason in `"reverse_error"`.
+
 Unplug the USB cable before measuring. A plugged-in phone is charging, which
 invalidates battery measurements, and the same phone would also appear twice in
 `adb devices`.
