@@ -119,7 +119,8 @@ def connect_device(body: ConnectRequest):
     backend at 127.0.0.1:9095 without exposing it on the network.
 
     Returns {"serial", "paired", "connected", "reverse", "reverse_error"};
-    `serial` is what the other endpoints take. `paired` is true only when this
+    `serial` is what the other endpoints take: the mDNS serial if adb also
+    connected to the phone by itself, otherwise HOST:PORT. `paired` is true only when this
     call performed the pairing. If pairing succeeds but connecting fails, the
     response is HTTP 502 with paired=true: the one-time pairing code is used up,
     so the client should retry with the host and connect_port only. A failed
@@ -146,6 +147,17 @@ def connect_device(body: ConnectRequest):
         return JSONResponse(
             status_code=502, content={"detail": str(e), "paired": paired, "connected": False}
         )
+
+    # A paired phone is often already connected by adb itself through mDNS, so the
+    # connection just made would list it twice. Keep the mDNS one and drop ours.
+    # Best effort: if this fails, the HOST:PORT connection still works.
+    try:
+        twin = adb.find_mdns_twin(serial, ADB_PATH)
+        if twin is not None:
+            adb.disconnect(connect_address, ADB_PATH)
+            serial = twin
+    except adb.AdbError:
+        pass
 
     reverse_error = None
     try:

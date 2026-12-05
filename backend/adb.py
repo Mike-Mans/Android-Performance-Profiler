@@ -430,6 +430,30 @@ def connect(address: str, adb_path: str = "adb") -> str:
     return serial
 
 
+MDNS_CONNECT_SERVICE = "_adb-tls-connect._tcp"
+
+
+def find_mdns_twin(serial: str, adb_path: str = "adb") -> str | None:
+    """Return another online serial for the same phone that adb made through mDNS, or None.
+
+    Once a phone is paired, the adb server discovers it over mDNS and connects to
+    it by itself, under the serial "adb-<ro.serialno>-<suffix>._adb-tls-connect._tcp".
+    A connection made with `adb connect HOST:PORT` is then a second entry for the
+    same phone. `serial` is that HOST:PORT connection; its ro.serialno identifies
+    the phone.
+    """
+    hardware = run_adb(["-s", serial, "shell", "getprop", "ro.serialno"], adb_path).strip()
+    if not hardware:
+        return None
+    prefix, suffix = f"adb-{hardware}-", f".{MDNS_CONNECT_SERVICE}"
+    for device in parse_devices(run_adb(["devices", "-l"], adb_path)):
+        name = device["serial"]
+        if (name != serial and device["state"] == "device"
+                and name.startswith(prefix) and name.endswith(suffix)):
+            return name
+    return None
+
+
 def disconnect(address: str, adb_path: str = "adb") -> bool:
     """Disconnect a wireless device. Returns False if it was not connected."""
     validate_address(address)

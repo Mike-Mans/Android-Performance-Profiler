@@ -96,6 +96,11 @@ the phone, so the APK can reach the backend without any manual step. If that
 fails the phone is still connected: the response has `"reverse": false` and the
 reason in `"reverse_error"`.
 
+Once paired, adb also discovers the phone over mDNS and connects to it by itself,
+as `adb-<serial number>-<suffix>._adb-tls-connect._tcp`. When that connection
+exists, the backend drops its own `HOST:PORT` connection so the phone is listed
+only once, and returns the mDNS name as `serial`. Always use the returned `serial`.
+
 Unplug the USB cable before measuring. A plugged-in phone is charging, which
 invalidates battery measurements, and the same phone would also appear twice in
 `adb devices`.
