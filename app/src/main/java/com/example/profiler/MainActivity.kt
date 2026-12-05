@@ -35,7 +35,7 @@ import java.util.Locale
 import java.util.UUID
 
 // Recording runs until the user stops it, or at most this long.
-private const val MAX_DURATION_S = 120
+private const val MAX_DURATION_S = 1200
 // Extra time allowed after recording for the phone to finalize and analyze the trace.
 private const val ANALYSIS_TIMEOUT_MS = 120_000L
 
