@@ -32,8 +32,29 @@ internal data class DeviceInfo(
     val abi: String?,
 )
 
+/**
+ * The activity performed during a recording, chosen by the user: the ground truth
+ * that behavior inference is checked against. Every repetition of one workload must
+ * follow its instructions, so its runs are comparable. Stored as [value].
+ */
+internal enum class Workload(val value: String, val label: String, val instructions: String) {
+    IDLE("idle", "Idle",
+        "Have the page open. Switch to the target and leave it untouched for 60 s, then return and tap Stop."),
+    PAGE_LOAD("page_load", "Page load",
+        "Switch to the target. At 10 s, open the page once, then leave it untouched until 60 s. Return and tap Stop."),
+    SCROLL("scroll", "Scroll",
+        "Have the page open. Switch to the target and swipe up once every 2 s for 60 s, then return and tap Stop."),
+    PLAYBACK("playback", "Playback",
+        "Have the video ready. Switch to the target, start it at 5 s and let it play until 60 s, then return and tap Stop."),
+}
+
+/** Display name of a stored workload; "active" is from runs recorded before the four workloads. */
+internal fun workloadLabel(value: String): String =
+    Workload.entries.firstOrNull { it.value == value }?.label
+        ?: if (value == "active") "Active (earlier label)" else value
+
 internal data class RunLabels(
-    val workload: String,            // "idle" or "active"
+    val workload: String,            // a Workload.value, or "active" for earlier runs
     val screenState: String?,        // "on", "off", or null when not specified
     val network: String?,            // "wifi", "cellular", "ethernet", "none", "other", or null
     val charging: Boolean?,

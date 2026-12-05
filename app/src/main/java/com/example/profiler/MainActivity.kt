@@ -39,11 +39,6 @@ private const val MAX_DURATION_S = 1200
 // Extra time allowed after recording for the phone to finalize and analyze the trace.
 private const val ANALYSIS_TIMEOUT_MS = 120_000L
 
-private enum class Workload(val label: String, val instructions: String) {
-    IDLE("Idle", "Open the target and leave it untouched until recording ends."),
-    ACTIVE("Active", "Open the target and interact with it until recording ends."),
-}
-
 private fun runKey(serial: String, target: String, workload: Workload): String =
     "$serial/$target/${workload.name}"
 
@@ -86,6 +81,7 @@ internal fun networkLabel(network: String?): String = when (network) {
     else -> "Unknown"
 }
 
+@OptIn(ExperimentalLayoutApi::class)  // FlowRow for the workload chips
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -304,7 +300,8 @@ class MainActivity : ComponentActivity() {
                         )
                         // Once the list is known, only an installed package can be started.
                         val targetInstalled = packages?.any { it.name == target.trim() } ?: true
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Four choices: wrap onto a second line on narrow screens.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Workload.entries.forEach { condition ->
                                 FilterChip(
                                     selected = workload == condition,
@@ -343,7 +340,7 @@ class MainActivity : ComponentActivity() {
                                 createdAt = Instant.now().toString(),
                                 device = deviceInfo ?: DeviceInfo(selected, null, null, null, null, null),
                                 packageName = requestedTarget,
-                                workload = requestedWorkload.name.lowercase(Locale.US),
+                                workload = requestedWorkload.value,
                                 screenState = screenState,
                                 network = networkNow,
                                 requestedDurationS = MAX_DURATION_S,
@@ -441,8 +438,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CpuComparison(results: Map<Workload, CpuResult?>) {
     val idle = results[Workload.IDLE]
-    val active = results[Workload.ACTIVE]
-    val maxNs = maxOf(idle?.ns ?: 0L, active?.ns ?: 0L, 1L)
+    val maxNs = maxOf(results.values.maxOfOrNull { it?.ns ?: 0L } ?: 0L, 1L)
     val colors = MaterialTheme.colorScheme
 
     Card(Modifier.fillMaxWidth()) {
@@ -456,7 +452,10 @@ private fun CpuComparison(results: Map<Workload, CpuResult?>) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(workload.label)
-                    Text(cpu?.let { formatCpuTime(it.ns) } ?: "Awaiting run")
+                    // Each activity is also shown relative to the idle baseline, once both exist.
+                    val versusIdle = if (cpu != null && idle != null && workload != Workload.IDLE)
+                        String.format(Locale.US, " (%+.3f s vs idle)", (cpu.ns - idle.ns) / 1e9) else ""
+                    Text(cpu?.let { formatCpuTime(it.ns) + versusIdle } ?: "Awaiting run")
                 }
                 if (cpu != null) {
                     val shape = RoundedCornerShape(4.dp)
@@ -466,10 +465,6 @@ private fun CpuComparison(results: Map<Workload, CpuResult?>) {
                             .fillMaxHeight().background(barColor, shape))
                     }
                 }
-            }
-            if (idle != null && active != null) {
-                val delta = String.format(Locale.US, "%+.6f CPU s", (active.ns - idle.ns) / 1e9)
-                Text("Active minus idle: $delta", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

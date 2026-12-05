@@ -162,7 +162,8 @@ the APK's history is the permanent record.
   its measurements (or "Unsupported" with the reason), and its charts.
 - **Export JSON** / **Export CSV** save the whole history through the system
   "save as" picker. JSON follows `schema/run.schema.json`; CSV has one row per run.
-- Labels: workload and screen state are chosen by the user (screen is optional);
+- Labels: workload (idle, page load, scroll or playback; the APK shows the fixed
+  steps for each) and screen state are chosen by the user (screen is optional);
   network and charging are recorded automatically; `launch` comes from the trace
   (`on_device/process_start.sql`): `cold_start_observed` when the target's main
   process was created during the recording, `already_running` when it existed at

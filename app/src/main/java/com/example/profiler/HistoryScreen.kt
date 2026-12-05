@@ -163,7 +163,7 @@ private fun RunRow(run: RunRecord, selecting: Boolean, checked: Boolean, onClick
                 StatusLine(run, MaterialTheme.typography.labelLarge)
                 Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.titleMedium)
                 val cpu = run.measurements.cpuNs?.let(::formatCpuTime) ?: "CPU unavailable"
-                Text("${run.labels.workload.replaceFirstChar { it.uppercase() }} · ${launchLabel(run.labels.launch)} · $cpu")
+                Text("${workloadLabel(run.labels.workload)} · ${launchLabel(run.labels.launch)} · $cpu")
             }
         }
     }
@@ -197,7 +197,7 @@ private fun RunDetails(
 
         fun reason(name: String) = run.unsupported[name]?.let { "Unsupported · $it" } ?: "Unavailable"
         DetailCard("Labels", listOf(
-            "Workload" to run.labels.workload.replaceFirstChar { it.uppercase() },
+            "Workload" to workloadLabel(run.labels.workload),
             "Launch" to launchLabel(run.labels.launch),
             "Screen" to (run.labels.screenState?.replaceFirstChar { it.uppercase() } ?: "Not specified"),
             "Network" to (run.labels.network?.let(::networkLabel) ?: reason("network")),

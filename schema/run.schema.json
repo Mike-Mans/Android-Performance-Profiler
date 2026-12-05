@@ -55,7 +55,10 @@
           "required": ["workload", "screen_state", "network", "charging", "launch", "trace_config", "trace_config_sha256"],
           "additionalProperties": false,
           "properties": {
-            "workload": { "enum": ["idle", "active"], "description": "Chosen by the user." },
+            "workload": {
+              "enum": ["idle", "page_load", "scroll", "playback", "active"],
+              "description": "Chosen by the user: the activity performed during the recording, following the instructions shown in the APK. The ground truth for behavior inference. \"active\" only appears in runs recorded before the four activities existed."
+            },
             "screen_state": {
               "enum": ["on", "off", null],
               "description": "Optional, declared by the user: whether the screen stayed on during the recording. Null when not specified."
@@ -102,7 +105,7 @@
         },
         "raw": {
           "type": ["object", "null"],
-          "description": "Present only when the export includes raw data: the backend responses saved for this run (session, results with one CSV per query, meminfo and battery snapshots). Null if the run has no saved raw file."
+          "description": "Present only when the export includes raw data: the backend responses saved for this run (session, results with one CSV per query, meminfo and battery snapshots). Since the trace config with FrameTimeline, results also hold activity_bins (CPU in 250 ms bins by target, display, media, audio and whole device) and frames (FrameTimeline counts in 250 ms bins; Android 12+, all zero on older phones). Null if the run has no saved raw file."
         },
         "provenance": {
           "type": "object",
