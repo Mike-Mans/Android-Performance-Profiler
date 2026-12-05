@@ -31,6 +31,9 @@ CPU_BINS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("cpu_bins.sql")
 RSS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("rss.sql")
 TRACE_BOUNDS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("trace_bounds.sql")
 BATTERY_QUERY_PATH = TRACE_CONFIG_PATH.with_name("battery.sql")
+PROCESS_START_QUERY_PATH = TRACE_CONFIG_PATH.with_name("process_start.sql")
+ACTIVITY_BINS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("activity_bins.sql")
+FRAMES_QUERY_PATH = TRACE_CONFIG_PATH.with_name("frames.sql")
 TRACE_DIR_ON_DEVICE = "/data/misc/perfetto-traces"
 
 POLL_INTERVAL_S = 1.0  # how often a running capture checks that Perfetto is alive
@@ -234,6 +237,12 @@ class SessionService:
             results["cpu"] = output
             self._relay_query(results, "cpu_details", CPU_DETAILS_QUERY_PATH, request, trace_path, package_literal)
             self._relay_query(results, "cpu_bins", CPU_BINS_QUERY_PATH, request, trace_path, package_literal)
+            # 250 ms bins for behavior features: CPU by target / display / media / audio /
+            # whole device, and FrameTimeline frame counts (Android 12+).
+            self._relay_query(
+                results, "activity_bins", ACTIVITY_BINS_QUERY_PATH, request, trace_path, package_literal
+            )
+            self._relay_query(results, "frames", FRAMES_QUERY_PATH, request, trace_path, package_literal)
             # Device-wide battery counters / power rails from the trace; empty CSV if unsupported.
             self._relay_query(results, "battery", BATTERY_QUERY_PATH, request, trace_path, package_literal)
             if request.package is not None:
@@ -241,6 +250,10 @@ class SessionService:
                 # Trace start on CLOCK_BOOTTIME, so the APK can place meminfo samples.
                 self._relay_query(
                     results, "trace_bounds", TRACE_BOUNDS_QUERY_PATH, request, trace_path, package_literal
+                )
+                # Creation time of each target process, so the APK can tell a cold start.
+                self._relay_query(
+                    results, "target_start", PROCESS_START_QUERY_PATH, request, trace_path, package_literal
                 )
             self._store.update(session_id, results=results)
             self._store.transition(session_id, SessionState.DONE)
