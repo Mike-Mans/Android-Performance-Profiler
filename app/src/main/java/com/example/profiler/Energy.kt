@@ -103,7 +103,7 @@ internal fun counterUnsupportedReason(row: Map<String, String>?, charging: Boole
     return null
 }
 
-private fun counterReading(
+internal fun counterReading(
     rows: Map<String, Map<String, String>>, name: String, charging: Boolean?, cumulative: Boolean, scale: Double,
 ): Reading {
     val row = rows[name]

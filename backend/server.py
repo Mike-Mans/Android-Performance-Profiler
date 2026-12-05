@@ -30,6 +30,9 @@ def load_config() -> dict:
 
 config = load_config()
 ADB_PATH = os.environ.get("PROFILER_ADB") or config.get("adb", {}).get("path", "adb")
+# The APK always calls http://127.0.0.1:9095 (Api.kt); `adb reverse` maps that port on
+# the phone to the port this backend listens on.
+APK_BACKEND_PORT = 9095
 
 service = SessionService(
     store=sessions.SessionStore(),
@@ -112,11 +115,17 @@ def devices() -> dict:
 def connect_device(body: ConnectRequest):
     """Connect to a phone over wireless debugging, pairing first when asked to.
 
-    Returns {"serial", "paired", "connected"}; `serial` is what the other
-    endpoints take. `paired` is true only when this call performed the pairing.
-    If pairing succeeds but connecting fails, the response is HTTP 502 with
-    paired=true: the one-time pairing code is used up, so the client should retry
-    with the host and connect_port only.
+    After connecting, runs `adb reverse` so the APK on the phone can reach this
+    backend at 127.0.0.1:9095 without exposing it on the network.
+
+    Returns {"serial", "paired", "connected", "reverse", "reverse_error"};
+    `serial` is what the other endpoints take: the mDNS serial if adb also
+    connected to the phone by itself, otherwise HOST:PORT. `paired` is true only when this
+    call performed the pairing. If pairing succeeds but connecting fails, the
+    response is HTTP 502 with paired=true: the one-time pairing code is used up,
+    so the client should retry with the host and connect_port only. A failed
+    `adb reverse` does not fail the call: the phone is connected, so the response
+    is still 200, with reverse=false and the reason in reverse_error.
     """
     connect_address = f"{body.host}:{body.connect_port}"
     pairing_address = None if body.pairing_port is None else f"{body.host}:{body.pairing_port}"
@@ -138,7 +147,30 @@ def connect_device(body: ConnectRequest):
         return JSONResponse(
             status_code=502, content={"detail": str(e), "paired": paired, "connected": False}
         )
-    return {"serial": serial, "paired": paired, "connected": True}
+
+    # A paired phone is often already connected by adb itself through mDNS, so the
+    # connection just made would list it twice. Keep the mDNS one and drop ours.
+    # Best effort: if this fails, the HOST:PORT connection still works.
+    try:
+        twin = adb.find_mdns_twin(serial, ADB_PATH)
+        if twin is not None:
+            adb.disconnect(connect_address, ADB_PATH)
+            serial = twin
+    except adb.AdbError:
+        pass
+
+    reverse_error = None
+    try:
+        adb.reverse(serial, APK_BACKEND_PORT, config["server"]["port"], ADB_PATH)
+    except adb.AdbError as e:
+        reverse_error = str(e)
+    return {
+        "serial": serial,
+        "paired": paired,
+        "connected": True,
+        "reverse": reverse_error is None,
+        "reverse_error": reverse_error,
+    }
 
 
 @app.get("/packages")
