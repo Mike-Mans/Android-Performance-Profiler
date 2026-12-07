@@ -34,6 +34,8 @@ BATTERY_QUERY_PATH = TRACE_CONFIG_PATH.with_name("battery.sql")
 PROCESS_START_QUERY_PATH = TRACE_CONFIG_PATH.with_name("process_start.sql")
 ACTIVITY_BINS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("activity_bins.sql")
 FRAMES_QUERY_PATH = TRACE_CONFIG_PATH.with_name("frames.sql")
+IO_BINS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("io_bins.sql")
+NETWORK_BINS_QUERY_PATH = TRACE_CONFIG_PATH.with_name("network_bins.sql")
 TRACE_DIR_ON_DEVICE = "/data/misc/perfetto-traces"
 
 POLL_INTERVAL_S = 1.0  # how often a running capture checks that Perfetto is alive
@@ -243,6 +245,11 @@ class SessionService:
                 results, "activity_bins", ACTIVITY_BINS_QUERY_PATH, request, trace_path, package_literal
             )
             self._relay_query(results, "frames", FRAMES_QUERY_PATH, request, trace_path, package_literal)
+            # Disk IO and IO wait in 1 s bins, network bytes in 250 ms bins (Android 14+).
+            self._relay_query(results, "io_bins", IO_BINS_QUERY_PATH, request, trace_path, package_literal)
+            self._relay_query(
+                results, "network_bins", NETWORK_BINS_QUERY_PATH, request, trace_path, package_literal
+            )
             # Device-wide battery counters / power rails from the trace; empty CSV if unsupported.
             self._relay_query(results, "battery", BATTERY_QUERY_PATH, request, trace_path, package_literal)
             if request.package is not None:

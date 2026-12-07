@@ -21,6 +21,10 @@ class PhoneResultTests(unittest.TestCase):
                 '"audio_cpu_ns","device_cpu_ns"\n0,900,42,0,0,0,50\n')
     frames = ('"start_ns","end_ns","target_frames","target_layers","target_jank_frames",'
               '"target_late_frames","display_frames"\n')
+    io = ('"start_ns","end_ns","disk_read_bytes","disk_write_bytes","page_in_kib",'
+          '"page_out_kib","target_iowait_ns","device_iowait_ns"\n')
+    network = ('"start_ns","end_ns","target_rx_bytes","target_tx_bytes","target_packets",'
+               '"device_rx_bytes","device_tx_bytes"\n')
 
     def setUp(self):
         self.store = SessionStore()
@@ -32,7 +36,7 @@ class PhoneResultTests(unittest.TestCase):
     def run_capture(self, output, details=None):
         # Same order as the queries in SessionService._run().
         outputs = [output, self.details if details is None else details, self.bins,
-                   self.activity, self.frames, self.battery, self.rss, self.bounds, self.start]
+                   self.activity, self.frames, self.io, self.network, self.battery, self.rss, self.bounds, self.start]
         with (
             patch.object(self.service, "_capture", return_value=self.path),
             patch.object(self.service, "_snapshot_battery"),  # no adb in unit tests
@@ -49,6 +53,7 @@ class PhoneResultTests(unittest.TestCase):
         self.assertEqual(self.service.get_results(self.session.id), {
             "cpu": self.summary, "cpu_details": self.details, "cpu_bins": self.bins,
             "activity_bins": self.activity, "frames": self.frames,
+            "io_bins": self.io, "network_bins": self.network,
             "battery": self.battery, "rss": self.rss, "trace_bounds": self.bounds,
             "target_start": self.start,
         })
@@ -58,6 +63,7 @@ class PhoneResultTests(unittest.TestCase):
         self.assertEqual(self.service.get_results(self.session.id), {
             "cpu": self.summary, "cpu_details_error": "details unavailable", "cpu_bins": self.bins,
             "activity_bins": self.activity, "frames": self.frames,
+            "io_bins": self.io, "network_bins": self.network,
             "battery": self.battery, "rss": self.rss, "trace_bounds": self.bounds,
             "target_start": self.start,
         })

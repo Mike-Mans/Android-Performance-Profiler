@@ -105,7 +105,7 @@
         },
         "raw": {
           "type": ["object", "null"],
-          "description": "Present only when the export includes raw data: the backend responses saved for this run (session, results with one CSV per query, meminfo and battery snapshots). Since the trace config with FrameTimeline, results also hold activity_bins (CPU in 250 ms bins by target, display, media, audio and whole device) and frames (FrameTimeline counts in 250 ms bins; Android 12+, all zero on older phones). Null if the run has no saved raw file."
+          "description": "Present only when the export includes raw data: the backend responses saved for this run (session, results with one CSV per query, meminfo and battery snapshots). Since the trace config with FrameTimeline, results also hold activity_bins (CPU in 250 ms bins by target, display, media, audio and whole device) and frames (FrameTimeline counts in 250 ms bins; Android 12+, all zero on older phones). Since the config with disk and network sources, results also hold io_bins (disk bytes, page-in/out and IO wait in 1 s bins) and network_bins (bytes of the target UID and the whole device, excluding ADB, in 250 ms bins; Android 14+). Null if the run has no saved raw file."
         },
         "provenance": {
           "type": "object",

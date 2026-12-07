@@ -1,4 +1,5 @@
-# CPU scheduling and sampled process memory. The bridge supplies duration_ms.
+# CPU scheduling, process memory, battery, frames, disk IO and network packets.
+# The bridge supplies duration_ms.
 # Stream to the output file while recording, so a long session (up to the
 # bridge's max_duration_s) never overwrites its start in the ring buffers.
 write_into_file: true
@@ -26,6 +27,40 @@ data_sources {
       ftrace_events: "task/task_rename"
       ftrace_events: "power/cpu_frequency"
       ftrace_events: "power/cpu_idle"
+      # Why a thread is in uninterruptible sleep (D), so IO waits can be told
+      # apart from display/GPU driver waits.
+      ftrace_events: "sched/sched_blocked_reason"
+    }
+  }
+}
+# Device-wide disk IO: /proc/diskstats (bytes and time per block device) and
+# vmstat page-in/page-out counters.
+data_sources {
+  config {
+    name: "linux.sys_stats"
+    target_buffer: 1
+    sys_stats_config {
+      diskstat_period_ms: 1000
+      vmstat_period_ms: 1000
+      vmstat_counters: VMSTAT_PGPGIN
+      vmstat_counters: VMSTAT_PGPGOUT
+    }
+  }
+}
+# Network packets with the owning UID, direction and interface (Android 14+).
+# Bursts of 10 or more packets in one context are stored as totals, not per
+# packet, so a video stream does not flood the buffer. Ignored on older phones.
+data_sources {
+  config {
+    name: "android.network_packets"
+    target_buffer: 1
+    network_packet_trace_config {
+      poll_ms: 250
+      aggregation_threshold: 10
+      intern_limit: 256
+      drop_local_port: true
+      drop_remote_port: true
+      drop_tcp_flags: true
     }
   }
 }
