@@ -33,8 +33,8 @@ the tunnel it added. For a manual replay, deploy the binary to
 `/data/local/tmp/pp_week1_trace_processor` (mode 755), run
 `adb reverse tcp:9095 tcp:9095`, install the APK, and tap Start. Return to the
 profiler after using the target app. Wireless ADB, early Stop and the run
-history have been added since this demo (see below); behavior inference is not
-implemented yet.
+history have been added since this demo (see below), and the APK now infers the
+activity of each run (see `docs/ARCHITECTURE.md`).
 Do not expose this unauthenticated demo service on the LAN.
 
 ## Using the backend API (`/docs`)
@@ -160,8 +160,8 @@ the APK's history is the permanent record.
 
 - **Run history** on the main screen lists the runs; open one to see its labels,
   its measurements (or "Unsupported" with the reason), and its charts.
-- **Export JSON** / **Export CSV** save the whole history through the system
-  "save as" picker. JSON follows `schema/run.schema.json`; CSV has one row per run.
+- **Export…** saves the selected runs (or one run from its details) as JSON or CSV
+  through the system "save as" picker, optionally with the raw data. JSON follows `schema/run.schema.json`; CSV has one row per run.
 - Labels: workload (idle, page load, scroll or playback; the APK shows the fixed
   steps for each) and screen state are chosen by the user (screen is optional);
   network and charging are recorded automatically; `launch` comes from the trace

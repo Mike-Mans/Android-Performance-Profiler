@@ -412,6 +412,10 @@ class MainActivity : ComponentActivity() {
                         }
                         latestMetrics?.let { metrics ->
                             val spanNs = result?.spanNs ?: return@let
+                            BehaviorCard(
+                                remember(metrics) { inferBehavior(metrics, spanNs, deviceInfo?.sdk) },
+                                submittedWorkload.value,
+                            )
                             CpuTimeline(remember(metrics) { readMetricTable(metrics, "cpu_bins") }, spanNs)
                             MemoryTimeline(
                                 rss = remember(metrics) { readMetricTable(metrics, "rss") },

@@ -90,11 +90,19 @@ internal fun HistoryScreen(db: RunDb, context: Context) {
     var runs by remember { mutableStateOf<List<RunRecord>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<RunRecord?>(null) }
+    var inferences by remember { mutableStateOf<Map<String, Inference>>(emptyMap()) }
 
     LaunchedEffect(reload) {
         try {
-            runs = withContext(Dispatchers.IO) { db.all() }
+            val loaded = withContext(Dispatchers.IO) { db.all() }
+            runs = loaded
             loadError = null
+            inferences = withContext(Dispatchers.Default) {
+                loaded.filter { it.status == RunStatus.DONE && it.rawFile != null }.associate { run ->
+                    val raw = withContext(Dispatchers.IO) { RunFiles.load(context, run.rawFile!!) }
+                    run.runId to inferBehavior(raw?.optJSONObject("results"), run.measurements.traceSpanNs, run.device.sdk)
+                }
+            }
         } catch (e: Exception) {
             loadError = e.message ?: "Could not read the history"
         }
@@ -142,8 +150,11 @@ internal fun HistoryScreen(db: RunDb, context: Context) {
                     }
                 }
                 exporter.message?.let { Text(it) }
+                if (inferences.isNotEmpty()) {
+                    InferenceSummary(list.mapNotNull { run -> inferences[run.runId]?.let { run.labels.workload to it } })
+                }
                 for (run in list) {
-                    RunRow(run, selecting, run.runId in chosen) {
+                    RunRow(run, inferences[run.runId], selecting, run.runId in chosen) {
                         if (selecting) chosen = if (run.runId in chosen) chosen - run.runId else chosen + run.runId
                         else selected = run
                     }
@@ -155,7 +166,7 @@ internal fun HistoryScreen(db: RunDb, context: Context) {
 
 /** One run in the list. In selection mode it shows a checkbox and a tap toggles it. */
 @Composable
-private fun RunRow(run: RunRecord, selecting: Boolean, checked: Boolean, onClick: () -> Unit) {
+private fun RunRow(run: RunRecord, inference: Inference?, selecting: Boolean, checked: Boolean, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (selecting) Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
@@ -164,6 +175,9 @@ private fun RunRow(run: RunRecord, selecting: Boolean, checked: Boolean, onClick
                 Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.titleMedium)
                 val cpu = run.measurements.cpuNs?.let(::formatCpuTime) ?: "CPU unavailable"
                 Text("${workloadLabel(run.labels.workload)} · ${launchLabel(run.labels.launch)} · $cpu")
+                inference?.takeIf { it.features != null }?.let {
+                    Text("Inferred: ${it.inferred?.label ?: "Uncertain"}", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
@@ -228,6 +242,7 @@ private fun RunDetails(
             !rawLoaded -> Text("Loading charts…")
             results == null || spanNs == null -> Text("No charts: the raw results of this run were not saved.")
             else -> {
+                BehaviorCard(remember(results) { inferBehavior(results, spanNs, run.device.sdk) }, run.labels.workload)
                 CpuTimeline(remember(results) { readMetricTable(results, "cpu_bins") }, spanNs)
                 MemoryTimeline(
                     rss = remember(results) { readMetricTable(results, "rss") },
