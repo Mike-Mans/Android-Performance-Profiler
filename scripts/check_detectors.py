@@ -30,6 +30,6 @@ for r in sorted(d['runs'],key=lambda r:(r['labels']['workload'],r['created_at'])
     load=int(fps>=3.0 and stepsd>=22.7)
     idle=int(not(play or scroll or load) and m('target_cpu_ns')<0.170 and m('device_cpu_ns')<1.15 and fps<3.0
              and float(bat['batt.power_mw']['mean_value'])<1560 and max(pss)-min(pss)<134)
-    bits=f"{idle}{load}{scroll}{play}"; exp=''.join('1' if o==w else '0' for o in order); ok+=bits==exp
+    bits=f"{idle}{load}{scroll}{play}"; exp=''.join('1' if o in w.split('+') else '0' for o in order); ok+=bits==exp
     print(f"{w:10s} {r['created_at'][:16]} got {bits} want {exp} {'' if bits==exp else '<-- WRONG'}")
 print(ok,'/',len(d['runs']))

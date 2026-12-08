@@ -90,7 +90,7 @@ The `runs` table on Android's built-in SQLite, and the raw-response files kept p
 Minimal HTTP client (HttpURLConnection) for the backend routes, at `http://127.0.0.1:9095` through `adb reverse`.
 
 ### `app/.../Analysis.kt`
-Parses the CPU summary CSV. Behavior inference (Week 5) is not implemented yet.
+Parses the CPU summary CSV. Behavior inference is in `Behavior.kt`.
 
 ## Added later
 - `fixtures/`: small known-good trace and expected CSVs for offline tests (around Week 3).

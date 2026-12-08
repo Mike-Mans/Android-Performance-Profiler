@@ -1,64 +1,59 @@
 package com.example.profiler
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BehaviorTest {
-    private val span = 20_000_000_000L  // 80 bins; the middle 10 s (40 bins) are used
+    private val idle = BehaviorFeatures(
+        videoMah = 0.0, multimediaMw = 5.0, aocMw = 5.0, screenFps = 0.0, gpuMw = 2.0, rssGrowthMib = 0.5,
+        rssStepSdMib = 1.0, targetCpuCores = 0.1, deviceCpuCores = 0.9, batteryMw = 1400.0, pssRangeMib = 50.0,
+    )
+    private val scroll = idle.copy(screenFps = 50.0, gpuMw = 24.0, rssGrowthMib = 150.0, rssStepSdMib = 15.0,
+        targetCpuCores = 0.5)
+    private val playback = idle.copy(videoMah = 0.4, multimediaMw = 40.0, aocMw = 30.0, screenFps = 60.0)
+    private val pageLoad = idle.copy(screenFps = 8.0, rssStepSdMib = 30.0, targetCpuCores = 0.3)
 
-    /** Every bin gets the same values; [early] replaces them in the first 5 s, which must be ignored. */
-    private fun run(
-        targetNs: Long = 10_000_000, mediaNs: Long = 0, displayFrames: Int = 0, sdk: Int? = 36,
-        early: Long? = null, framesTable: MetricTable? = null,
-    ): Inference {
-        val starts = (0 until 80).map { it * 250_000_000L }
-        val activity = MetricTable(starts.map { start ->
-            val target = if (early != null && start < 5_000_000_000L) early else targetNs
-            mapOf("start_ns" to "$start", "end_ns" to "${start + 250_000_000L}",
-                "target_cpu_ns" to "$target", "display_cpu_ns" to "1000000",
-                "media_cpu_ns" to "$mediaNs", "audio_cpu_ns" to "0", "device_cpu_ns" to "$target")
-        })
-        val frames = framesTable ?: MetricTable(starts.map { start ->
-            mapOf("start_ns" to "$start", "display_frames" to "$displayFrames")
-        })
-        return inferBehavior(activity, frames, span, sdk)
+    @Test fun eachActivityFiresOnlyItsDetector() {
+        assertEquals(setOf(Workload.IDLE), classify(idle).inferred)
+        assertEquals(setOf(Workload.SCROLL), classify(scroll).inferred)
+        assertEquals(setOf(Workload.PLAYBACK), classify(playback).inferred)
+        assertEquals(setOf(Workload.PAGE_LOAD), classify(pageLoad).inferred)
     }
 
-    @Test fun mediaDecodingMeansPlayback() =
-        assertEquals(Workload.PLAYBACK, run(mediaNs = 50_000_000, displayFrames = 15).inferred)
-
-    @Test fun continuousScreenUpdatesMeanScroll() =
-        assertEquals(Workload.SCROLL, run(displayFrames = 12).inferred)  // 48 updates/s
-
-    @Test fun occasionalScreenUpdatesMeanPageLoad() =
-        assertEquals(Workload.PAGE_LOAD, run(displayFrames = 2).inferred)  // 8 updates/s
-
-    @Test fun staticScreenAndLowCpuMeansIdle() {
-        val inference = run(early = 200_000_000)  // busy only while switching apps
-        assertEquals(Workload.IDLE, inference.inferred)
-        assertEquals(0.04, inference.features!!.targetCpuCores, 1e-9)
+    @Test fun animationWithoutMemoryGrowthIsNoneOfTheFour() {
+        val inference = classify(scroll.copy(rssGrowthMib = 1.0))
+        assertEquals("None of the four", inference.summary)
+        assertEquals("Does not match fully: missed Idle", validation(inference, "idle"))
     }
 
-    @Test fun staticScreenWithBusyCpuIsUncertain() =
-        assertNull(run(targetNs = 100_000_000).inferred)  // 0.4 cores
-
-    @Test fun withoutFrameDataOnlyPlaybackCanBeInferred() {
-        assertNull(run(displayFrames = 12, sdk = 30).inferred)
-        assertNull(run(displayFrames = 12, framesTable = MetricTable(emptyList(), "Unavailable")).inferred)
-        assertEquals(Workload.PLAYBACK, run(mediaNs = 50_000_000, sdk = 30).inferred)
+    @Test fun severalDetectorsCanFireTogether() {
+        val inference = classify(scroll.copy(rssStepSdMib = 30.0))
+        assertEquals(setOf(Workload.PAGE_LOAD, Workload.SCROLL), inference.inferred)
+        assertEquals("Matches the label", validation(inference, "page_load+scroll"))
+        assertEquals("Does not match fully: missed Playback · false alarm Page load",
+            validation(inference, "scroll+playback"))
     }
 
-    @Test fun tooShortForTheWindowHasNoFeatures() {
-        val activity = MetricTable(listOf(mapOf("start_ns" to "0", "target_cpu_ns" to "1")))
-        val inference = inferBehavior(activity, MetricTable(emptyList()), 9_000_000_000L, 36)
-        assertNull(inference.features)
-        assertNull(inference.inferred)
+    @Test fun idleCannotBeCombinedWithOtherLabels() {
+        assertEquals("page_load+scroll", toggleWorkload("scroll", Workload.PAGE_LOAD))
+        assertEquals("idle", toggleWorkload("page_load+scroll", Workload.IDLE))
+        assertEquals("scroll", toggleWorkload("idle", Workload.SCROLL))
+        assertEquals("scroll", toggleWorkload("scroll", Workload.SCROLL))
     }
 
-    @Test fun validationComparesWithTheLabel() {
-        assertEquals("Matches the label", validation(run(displayFrames = 12), "scroll"))
-        assertEquals("Does not match the label", validation(run(displayFrames = 12), "idle"))
-        assertEquals("Not checked: no inference", validation(run(targetNs = 100_000_000), "idle"))
+    @Test fun missingRailsLeaveOnlyUndecidedDetectorsOpen() {
+        fun noRails(f: BehaviorFeatures) = f.copy(multimediaMw = null, aocMw = null, gpuMw = null)
+        assertEquals(setOf(Workload.IDLE), classify(noRails(idle)).inferred)  // other checks already say no
+        val inference = classify(noRails(scroll))
+        assertEquals("Uncertain", inference.summary)
+        assertEquals("Does not match fully: unknown Scroll", validation(inference, "scroll"))
+    }
+
+    @Test fun decisionPathStopsAtTheDecidingCheck() {
+        fun path(f: BehaviorFeatures, workload: Workload) =
+            checksOnPath(classify(f).detectors.first { it.workload == workload })
+        assertEquals(listOf(true, false, false), path(idle, Workload.SCROLL))     // screen is static
+        assertEquals(listOf(true, true, false), path(playback, Workload.PLAYBACK))  // first rail passed
+        assertEquals(listOf(true, true, true), path(playback.copy(multimediaMw = 5.0), Workload.PLAYBACK))
     }
 }

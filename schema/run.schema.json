@@ -56,8 +56,9 @@
           "additionalProperties": false,
           "properties": {
             "workload": {
-              "enum": ["idle", "page_load", "scroll", "playback", "active"],
-              "description": "Chosen by the user: the activity performed during the recording, following the instructions shown in the APK. The ground truth for behavior inference. \"active\" only appears in runs recorded before the four activities existed."
+              "type": "string",
+              "pattern": "^(idle|active|(page_load|scroll|playback)(\\+(page_load|scroll|playback))*)$",
+              "description": "Chosen by the user: the activities performed during the recording (several are joined by +), following the instructions shown in the APK. The ground truth for behavior inference. \"active\" only appears in runs recorded before the four activities existed."
             },
             "screen_state": {
               "enum": ["on", "off", null],

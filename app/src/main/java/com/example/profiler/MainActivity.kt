@@ -39,8 +39,6 @@ private const val MAX_DURATION_S = 1200
 // Extra time allowed after recording for the phone to finalize and analyze the trace.
 private const val ANALYSIS_TIMEOUT_MS = 120_000L
 
-private fun runKey(serial: String, target: String, workload: Workload): String =
-    "$serial/$target/${workload.name}"
 
 /** Pages of the bottom navigation bar. */
 private enum class Tab(val label: String, val icon: ImageVector) {
@@ -131,9 +129,8 @@ class MainActivity : ComponentActivity() {
     private fun Profiler() {
         val scope = rememberCoroutineScope()
         var target by rememberSaveable { mutableStateOf("com.google.android.calculator") }
-        var workload by rememberSaveable { mutableStateOf(Workload.IDLE) }
-        var submittedWorkload by rememberSaveable { mutableStateOf(Workload.IDLE) }
-        var runs by rememberSaveable { mutableStateOf(Bundle()) }
+        var workload by rememberSaveable { mutableStateOf(Workload.IDLE.value) }
+        var submittedWorkload by rememberSaveable { mutableStateOf(Workload.IDLE.value) }
         var device by remember { mutableStateOf("Checking USB bridge…") }
         var serial by remember { mutableStateOf<String?>(null) }
         var sessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -215,8 +212,6 @@ class MainActivity : ComponentActivity() {
                             val metrics = payload.getJSONObject("results")
                             val csv = metrics.getString("cpu")
                             readCpuSummary(csv)
-                            val key = runKey(session.getString("serial"), submittedTarget, submittedWorkload)
-                            runs = Bundle(runs).apply { putString(key, csv) }
                             // Raw dumpsys meminfo samples; parsed on the phone by MemoryTimeline.
                             // A failure here only affects the memory chart, not the CPU results.
                             latestMeminfo = try {
@@ -261,13 +256,6 @@ class MainActivity : ComponentActivity() {
         }
 
         val busy = starting || sessionId != null
-        val cpuByWorkload = remember(runs, serial, target) {
-            val connected = serial
-            Workload.entries.associateWith { condition ->
-                connected?.let { runs.getString(runKey(it, target.trim(), condition)) }
-                    ?.let(::readCpuSummary)
-            }
-        }
         // Bottom navigation: the recording screen and the run history. The session
         // above keeps being polled whichever tab is shown.
         Scaffold(bottomBar = {
@@ -304,14 +292,16 @@ class MainActivity : ComponentActivity() {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Workload.entries.forEach { condition ->
                                 FilterChip(
-                                    selected = workload == condition,
-                                    onClick = { workload = condition },
+                                    selected = condition in parseWorkloads(workload),
+                                    onClick = { workload = toggleWorkload(workload, condition) },
                                     label = { Text(condition.label) },
                                     enabled = !busy,
                                 )
                             }
                         }
-                        Text(workload.instructions, style = MaterialTheme.typography.bodyMedium)
+                        Text(parseWorkloads(workload).singleOrNull()?.instructions
+                            ?: "Mixed: switch to the target and do all of ${workloadLabel(workload)} for 60–90 s, " +
+                                "then return and tap Stop.", style = MaterialTheme.typography.bodyMedium)
                         // Optional label: whether the screen stayed on during the recording.
                         Text("Screen during recording (optional)", style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,7 +330,7 @@ class MainActivity : ComponentActivity() {
                                 createdAt = Instant.now().toString(),
                                 device = deviceInfo ?: DeviceInfo(selected, null, null, null, null, null),
                                 packageName = requestedTarget,
-                                workload = requestedWorkload.value,
+                                workload = requestedWorkload,
                                 screenState = screenState,
                                 network = networkNow,
                                 requestedDurationS = MAX_DURATION_S,
@@ -390,13 +380,10 @@ class MainActivity : ComponentActivity() {
                         }
                         errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         saveMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        if (cpuByWorkload.values.any { it != null }) {
-                            CpuComparison(cpuByWorkload)
-                        }
                         result?.let { cpu ->
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("${submittedWorkload.label} run", style = MaterialTheme.typography.titleMedium)
+                                    Text("${workloadLabel(submittedWorkload)} run", style = MaterialTheme.typography.titleMedium)
                                     Text(submittedTarget)
                                     if (cpu.slices == 0L) Text("No target CPU activity observed")
                                     else {
@@ -413,8 +400,10 @@ class MainActivity : ComponentActivity() {
                         latestMetrics?.let { metrics ->
                             val spanNs = result?.spanNs ?: return@let
                             BehaviorCard(
-                                remember(metrics) { inferBehavior(metrics, spanNs, deviceInfo?.sdk) },
-                                submittedWorkload.value,
+                                remember(metrics, latestBattery, latestMeminfo) {
+                                    inferBehavior(metrics, latestBattery, latestMeminfo, spanNs, deviceInfo?.sdk)
+                                },
+                                submittedWorkload,
                             )
                             CpuTimeline(remember(metrics) { readMetricTable(metrics, "cpu_bins") }, spanNs)
                             MemoryTimeline(
@@ -430,43 +419,10 @@ class MainActivity : ComponentActivity() {
                                 batteryError = batteryError,
                                 spanNs = spanNs,
                             )
+                            NetworkTimeline(remember(metrics) { readMetricTable(metrics, "network_bins") }, spanNs)
+                            DiskTimeline(remember(metrics) { readMetricTable(metrics, "io_bins") }, spanNs)
                             CpuDetails(remember(metrics) { readMetricTable(metrics, "cpu_details") })
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CpuComparison(results: Map<Workload, CpuResult?>) {
-    val idle = results[Workload.IDLE]
-    val maxNs = maxOf(results.values.maxOfOrNull { it?.ns ?: 0L } ?: 0L, 1L)
-    val colors = MaterialTheme.colorScheme
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("CPU time by workload", style = MaterialTheme.typography.titleMedium)
-            Workload.entries.forEach { workload ->
-                val cpu = results[workload]
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(workload.label)
-                    // Each activity is also shown relative to the idle baseline, once both exist.
-                    val versusIdle = if (cpu != null && idle != null && workload != Workload.IDLE)
-                        String.format(Locale.US, " (%+.3f s vs idle)", (cpu.ns - idle.ns) / 1e9) else ""
-                    Text(cpu?.let { formatCpuTime(it.ns) + versusIdle } ?: "Awaiting run")
-                }
-                if (cpu != null) {
-                    val shape = RoundedCornerShape(4.dp)
-                    val barColor = if (workload == Workload.IDLE) colors.secondary else colors.primary
-                    Box(Modifier.fillMaxWidth().height(12.dp).background(colors.surfaceVariant, shape)) {
-                        Box(Modifier.fillMaxWidth((cpu.ns.toDouble() / maxNs).toFloat())
-                            .fillMaxHeight().background(barColor, shape))
                     }
                 }
             }

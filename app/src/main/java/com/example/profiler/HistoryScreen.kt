@@ -100,7 +100,8 @@ internal fun HistoryScreen(db: RunDb, context: Context) {
             inferences = withContext(Dispatchers.Default) {
                 loaded.filter { it.status == RunStatus.DONE && it.rawFile != null }.associate { run ->
                     val raw = withContext(Dispatchers.IO) { RunFiles.load(context, run.rawFile!!) }
-                    run.runId to inferBehavior(raw?.optJSONObject("results"), run.measurements.traceSpanNs, run.device.sdk)
+                    run.runId to inferBehavior(raw?.optJSONObject("results"), raw?.optJSONObject("battery"),
+                        raw?.optJSONObject("meminfo"), run.measurements.traceSpanNs, run.device.sdk)
                 }
             }
         } catch (e: Exception) {
@@ -175,8 +176,8 @@ private fun RunRow(run: RunRecord, inference: Inference?, selecting: Boolean, ch
                 Text(run.packageName ?: "Whole device", style = MaterialTheme.typography.titleMedium)
                 val cpu = run.measurements.cpuNs?.let(::formatCpuTime) ?: "CPU unavailable"
                 Text("${workloadLabel(run.labels.workload)} · ${launchLabel(run.labels.launch)} · $cpu")
-                inference?.takeIf { it.features != null }?.let {
-                    Text("Inferred: ${it.inferred?.label ?: "Uncertain"}", style = MaterialTheme.typography.bodySmall)
+                inference?.takeIf { it.detectors.isNotEmpty() }?.let {
+                    Text("Inferred: ${it.summary}", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -242,7 +243,9 @@ private fun RunDetails(
             !rawLoaded -> Text("Loading charts…")
             results == null || spanNs == null -> Text("No charts: the raw results of this run were not saved.")
             else -> {
-                BehaviorCard(remember(results) { inferBehavior(results, spanNs, run.device.sdk) }, run.labels.workload)
+                BehaviorCard(remember(raw) {
+                    inferBehavior(results, raw?.optJSONObject("battery"), raw?.optJSONObject("meminfo"), spanNs, run.device.sdk)
+                }, run.labels.workload)
                 CpuTimeline(remember(results) { readMetricTable(results, "cpu_bins") }, spanNs)
                 MemoryTimeline(
                     rss = remember(results) { readMetricTable(results, "rss") },
@@ -257,6 +260,8 @@ private fun RunDetails(
                     batteryError = null,
                     spanNs = spanNs,
                 )
+                NetworkTimeline(remember(results) { readMetricTable(results, "network_bins") }, spanNs)
+                DiskTimeline(remember(results) { readMetricTable(results, "io_bins") }, spanNs)
                 CpuDetails(remember(results) { readMetricTable(results, "cpu_details") })
             }
         }

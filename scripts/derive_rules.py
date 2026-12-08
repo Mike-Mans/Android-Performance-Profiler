@@ -7,7 +7,7 @@ EXPORT.json is an APK export with raw data. For each (package, workload), the fi
 TRAIN_PER_WORKLOAD runs by start time are training runs, the rest are held out. Each
 threshold is the midpoint between the neighbouring workloads' training ranges. EXTRA
 files are scored with the same thresholds but never used for training (e.g. runs that
-broke the protocol). Features mirror app/.../Behavior.kt; keep the two in step.
+broke the protocol). This is the earlier baseline; the APK now uses the detectors in check_detectors.py.
 Standard library only.
 """
 import csv
@@ -72,7 +72,7 @@ def classify(f, t):
 
 def load(path):
     runs = [r for r in json.load(open(path))["runs"]
-            if r["status"] == "done" and r.get("raw") and r["labels"]["workload"] != "active"]
+            if r["status"] == "done" and r.get("raw") and r["labels"]["workload"] != "active" and "+" not in r["labels"]["workload"]]
     scored = []
     for run in sorted(runs, key=lambda r: r["created_at"]):
         f = features(run)

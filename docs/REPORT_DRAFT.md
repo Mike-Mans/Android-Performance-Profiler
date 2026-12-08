@@ -74,48 +74,44 @@ middle of each recording (5 s trimmed at each end, where we switch apps).
 | Target CPU, cores (app) | 0.095 [0.090–0.105] | 0.291 [0.235–0.320] | 0.497 [0.486–0.522] | 1.014 [1.013–1.022] |
 | Target CPU burstiness, CV (app) | 1.89 [1.74–1.91] | 1.22 [1.09–1.23] | 0.40 [0.40–0.53] | 0.19 [0.18–0.20] |
 
-### 4.3 Classifier and held-out validation
+### 4.3 Classifier and validation
 
-A four-step rule (`Behavior.kt`); thresholds are midpoints between neighbouring
-activities' ranges on the **first two runs of each activity** (8 training runs,
-`scripts/derive_rules.py`). The remaining 5 runs were not looked at when setting them.
-
-1. media decoder CPU ≥ 0.106 cores → Playback
-2. screen updates ≥ 27.7 /s → Scroll
-3. screen updates ≥ 3.0 /s → Page load
-4. target CPU ≥ 0.170 cores on a static screen → Uncertain; otherwise Idle
+The APK (`Behavior.kt`) runs four independent detectors, one per activity, and reports
+every one that fires, so mixed use can be named (rules in `docs/ARCHITECTURE.md`). They combine
+screen updates, CPU, memory changes, battery power, Pixel power rails and the batterystats
+video estimate.
 
 | Set | Runs | Correct |
 |---|---|---|
-| Training | 8 | 8 |
-| Held out | 5 | 5 |
-| Out-of-protocol idle (animated Wikipedia page) | 3 | **0** (all inferred Scroll) |
+| Runs used to choose the thresholds | 13 | 13 (not a test) |
+| Out-of-protocol idle (animated Wikipedia page), not used | 3 | 0 named; all "none of the four" |
+| Held-out protocol runs | **TODO** | **TODO** |
 
-The APK shows this for every run as *observed → inferred → ground truth → validation →
+For comparison, an earlier three-feature rule (screen updates, media decoder CPU, app CPU)
+set its thresholds on the first two runs of each activity and got 8/8 training and 5/5
+held-out runs (`scripts/derive_rules.py`), but named all 3 animated-page runs Scroll.
+
+The APK shows every run as *observed → inferred → ground truth → validation →
 alternative explanations*, and the History screen summarizes agreement per label.
 
 ### 4.4 Strongest inference
 
-- **Observed:** system media decoder processes used 0.21 cores; screen updated 60 times/s.
+- **Observed:** the video decoder and audio rails drew power and batterystats charged video
+  energy to the app.
 - **Inferred:** video playback.
-- **Ground truth:** Playback, 3/3; no other activity showed any media decoder CPU.
-- **Validation:** separates perfectly here, with a wide margin (0 vs 0.21 cores).
-- **Alternative explanations:** decoders serve every app (a notification sound or a video
-  in another app counts too); an app that decodes video inside its own process (common in
-  short-video apps) shows **no** media CPU and would be missed. TODO: confirm with the
-  second app category.
+- **Ground truth:** Playback, 3/3 (runs also used to choose the thresholds).
+- **Alternative explanations:** rails are device-wide, so another app's video or sound
+  counts too; phones without these rails cannot make this inference.
 
 ### 4.5 Ambiguous / failed inference
 
-- **Observed:** screen updated ~45 times/s, 84 % of 250 ms bins had an update, target CPU
-  0.31–0.42 cores, burstiness ~0.5.
-- **Inferred:** Scroll.
-- **Ground truth:** Idle. The page (mobile Wikipedia) kept animating with nobody touching it.
-- **Validation:** 0/3. These runs look like Scroll in every feature we have; nothing in
-  the resource data says whether a human caused the redraws.
-- **Lesson:** resource usage shows *that* the screen changes, not *why*. "Idle" in the
-  user's sense (no input) and "idle" in the resource sense (nothing drawn) differ. Input
-  events are not visible to an unprivileged profiler.
+- **Observed:** screen updated ~45 times/s with nobody touching the phone; the page
+  (mobile Wikipedia) kept animating.
+- **Inferred:** none of the four activities.
+- **Ground truth:** Idle (no input).
+- **Validation:** 0/3. The earlier rule called these Scroll; the added memory and power
+  checks reject Scroll but cannot recover "idle".
+- **Lesson:** resource usage shows *that* the screen changes, not *why*.
 
 ### 4.6 Signals that did not help
 
@@ -164,8 +160,8 @@ autoplaying feeds (Scroll vs Playback).
 ## 9. Limitations
 
 - One phone model, one browser, 13 protocol runs plus 3 out-of-protocol runs; thresholds
-  will not transfer unchanged to other phones (refresh rate) or apps.
-- Frame data needs Android 12+; without it only Playback can be inferred.
+  were chosen on all 13 and will not transfer unchanged to other phones or apps.
+- Frame data needs Android 12+, and the Playback and Scroll detectors need Pixel power rails.
 - The protocol is manual (human timing); the target is foregrounded by hand.
 - Profiling has an observer effect: the bridge's `dumpsys meminfo` every 5 s shows up as
   CPU spikes in the target.

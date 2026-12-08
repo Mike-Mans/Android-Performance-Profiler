@@ -48,13 +48,34 @@ internal enum class Workload(val value: String, val label: String, val instructi
         "Have the video ready. Switch to the target, start it at 5 s and let it play until 60 s, then return and tap Stop."),
 }
 
+/** The activities in a stored label such as "page_load+scroll"; empty for "active" or unknown values. */
+internal fun parseWorkloads(value: String): Set<Workload> {
+    val parts = value.split('+')
+    val found = parts.mapNotNull { part -> Workload.entries.firstOrNull { it.value == part } }
+    return if (found.size == parts.size) found.toSet() else emptySet()
+}
+
+/** The stored form of a set of activities, in enum order. */
+internal fun workloadValue(workloads: Set<Workload>): String = workloads.sorted().joinToString("+") { it.value }
+
+/** Tap on a label chip: several activities can be combined, but Idle only stands alone. */
+internal fun toggleWorkload(value: String, tapped: Workload): String {
+    val now = parseWorkloads(value)
+    val next = when {
+        tapped == Workload.IDLE -> setOf(tapped)
+        tapped in now -> now - tapped
+        else -> now - Workload.IDLE + tapped
+    }
+    return workloadValue(next.ifEmpty { now })  // at least one stays selected
+}
+
 /** Display name of a stored workload; "active" is from runs recorded before the four workloads. */
 internal fun workloadLabel(value: String): String =
-    Workload.entries.firstOrNull { it.value == value }?.label
+    parseWorkloads(value).takeIf { it.isNotEmpty() }?.joinToString(" + ") { it.label }
         ?: if (value == "active") "Active (earlier label)" else value
 
 internal data class RunLabels(
-    val workload: String,            // a Workload.value, or "active" for earlier runs
+    val workload: String,            // Workload values joined by "+", or "active" for earlier runs
     val screenState: String?,        // "on", "off", or null when not specified
     val network: String?,            // "wifi", "cellular", "ethernet", "none", "other", or null
     val charging: Boolean?,

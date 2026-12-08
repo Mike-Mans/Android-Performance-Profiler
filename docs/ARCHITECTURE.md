@@ -78,19 +78,20 @@ Outside the trace, the bridge takes `dumpsys meminfo <package>` every 5 s (PSS),
 
 ### Behavior inference (`Behavior.kt`)
 
-Features are computed from the middle of the recording (5 s trimmed at each end) and
-use only device-wide or system-service signals and OS-measured totals of the target's
-processes, never app-internal details such as thread names:
+Four independent yes/no detectors, one per activity. The output is n-hot: every detector
+that fires is reported, and a label can combine page load, scroll and playback. A check without data is
+unavailable, not zero. No app-internal details such as thread names are used.
 
-1. media decoder CPU ≥ 0.106 cores → **Playback**
-2. otherwise, without frame data (Android < 12) → **Uncertain**
-3. screen updates ≥ 27.7 /s → **Scroll**
-4. screen updates ≥ 3.0 /s → **Page load**
-5. target CPU ≥ 0.170 cores with a static screen → **Uncertain** (background work)
-6. otherwise → **Idle**
+| Detector | All of these must hold |
+|---|---|
+| Playback | app video energy (batterystats) > 0; video decoder rail ≥ 29 mW or audio DSP rail ≥ 16.5 mW |
+| Scroll | screen updates ≥ 27.7 /s; GPU rail ≥ 15 mW; app RSS grew ≥ 25 MiB |
+| Page load | screen updates ≥ 3 /s; spread of ~1 s RSS steps ≥ 22.7 MiB |
+| Idle | no other detector; app CPU < 0.17 cores; device CPU < 1.15 cores; screen updates < 3 /s; battery power < 1560 mW; app PSS range < 134 MiB |
 
-Thresholds come from `scripts/derive_rules.py`: the midpoint between neighbouring
-activities' ranges on the first two runs of each activity; every other run is held out.
+Screen, CPU and RSS values use the middle of the recording (5 s trimmed at each end).
+Power rails exist only on some phones (Pixel). Design notes: `WORKLOAD_CLASSIFER_DESIGN.md`
+(its network-based page-load branch is not implemented).
 
 ## Setup from a fresh clone
 
@@ -142,9 +143,9 @@ Developer options enabled, phone and laptop on the same Wi-Fi.
 Input: an APK export with raw data (History → Export… → include raw data).
 
 ```bash
-python3 scripts/derive_rules.py profiler-runs-<main>.json [older-exports.json ...]
+python3 scripts/check_detectors.py profiler-runs-<main>.json   # the detectors in the APK
+python3 scripts/derive_rules.py profiler-runs-<main>.json      # earlier three-feature baseline
 ```
 
-Prints the thresholds, the training runs, the held-out runs and any extra runs from
-the other files with the inferred activity and whether it matches the label. No
-dependencies beyond the Python standard library; runs in under a second.
+Both need only the Python standard library. `check_detectors.py` assumes the target is
+Chrome on our phone (UID u0a213) and that every run has frame, rail and memory data.

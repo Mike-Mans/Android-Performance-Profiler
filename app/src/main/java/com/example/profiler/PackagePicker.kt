@@ -1,31 +1,20 @@
 package com.example.profiler
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 /** Most matches shown at once; typing narrows the list further. */
-private const val MAX_SHOWN = 50
+private const val MAX_SHOWN = 8
 
 internal data class InstalledPackage(val name: String, val thirdParty: Boolean)
 
@@ -39,11 +28,10 @@ internal fun readPackages(payload: JSONObject): List<InstalledPackage> {
 }
 
 /**
- * Target package field backed by the device's installed packages. Typing filters
- * the list; picking an entry fills the field. When the list could not be loaded,
- * the field still accepts a typed package name.
+ * Target package search box. Matches for the typed text are listed under the field;
+ * tapping one fills it. When the list could not be loaded, the field still accepts a
+ * typed package name.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PackagePicker(
     value: String,
@@ -53,71 +41,38 @@ internal fun PackagePicker(
     enabled: Boolean,
     onRetry: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var includeSystem by rememberSaveable { mutableStateOf(false) }
-    val installed = packages?.any { it.name == value.trim() }
-    // An exact, already-selected name shows the whole list instead of only itself.
-    val query = if (installed == true) "" else value.trim()
-    val matches = packages.orEmpty().filter {
-        (includeSystem || it.thirdParty || query.isNotEmpty()) && it.name.contains(query, ignoreCase = true)
-    }
+    val query = value.trim()
+    val installed = packages?.any { it.name == query }
+    // Nothing to list once a full package name is in the field.
+    val matches = if (query.isEmpty() || installed != false) emptyList()
+        else packages.orEmpty().filter { it.name.contains(query, ignoreCase = true) }
 
-    ExposedDropdownMenuBox(
-        expanded = expanded && enabled && packages != null,
-        onExpandedChange = { expanded = it },
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = { onValueChange(it); expanded = true },
-            label = { Text("Target package") },
-            enabled = enabled,
-            singleLine = true,
-            trailingIcon = { if (packages != null) ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            supportingText = {
-                when {
-                    loadError != null -> Text("Package list unavailable · type a package name")
-                    packages == null -> Text("Loading installed packages…")
-                    installed == false && value.isNotBlank() -> Text("Not installed on this device")
-                    else -> Text("${packages.size} packages installed")
-                }
-            },
-            isError = installed == false && value.isNotBlank(),
-            modifier = Modifier.menuAnchor().fillMaxWidth(),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded && enabled && packages != null,
-            onDismissRequest = { expanded = false },
-        ) {
-            if (matches.isEmpty()) {
-                DropdownMenuItem(text = { Text("No matching packages") }, onClick = {}, enabled = false)
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text("Target package · type to search") },
+        enabled = enabled,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrect = false, keyboardType = KeyboardType.Uri),
+        trailingIcon = {
+            if (value.isNotEmpty() && enabled) TextButton(onClick = { onValueChange("") }) { Text("✕") }
+        },
+        supportingText = {
+            when {
+                loadError != null -> Text("Package list unavailable · type a full package name")
+                packages == null -> Text("Loading installed packages…")
+                installed == true -> Text("Installed")
+                query.isEmpty() -> Text("e.g. youtube, maps, chrome")
+                matches.isEmpty() -> Text("No matching packages")
+                else -> Text("${matches.size} matching · tap one below")
             }
-            matches.take(MAX_SHOWN).forEach { entry ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(entry.name)
-                            if (!entry.thirdParty) Text("System app", style = MaterialTheme.typography.labelSmall)
-                        }
-                    },
-                    onClick = { onValueChange(entry.name); expanded = false },
-                )
-            }
-            if (matches.size > MAX_SHOWN) {
-                DropdownMenuItem(
-                    text = { Text("${matches.size - MAX_SHOWN} more · keep typing to narrow down") },
-                    onClick = {},
-                    enabled = false,
-                )
-            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (enabled) {
+        for (entry in matches.take(MAX_SHOWN)) {
+            Text(entry.name, Modifier.fillMaxWidth().clickable { onValueChange(entry.name) }.padding(12.dp))
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = includeSystem,
-            onClick = { includeSystem = !includeSystem },
-            label = { Text("Show system apps") },
-            enabled = enabled && packages != null,
-        )
-        if (loadError != null) TextButton(onClick = onRetry, enabled = enabled) { Text("Retry") }
-    }
+    if (loadError != null) TextButton(onClick = onRetry, enabled = enabled) { Text("Retry") }
 }
