@@ -4,8 +4,8 @@ CS 211 Project C: General-Purpose Android Performance Profiler — final report 
 
 Team: TODO names. Device: Google Pixel 9a, Android 16 (SDK 36), arm64.
 
-> Draft status: sections marked **TODO** need data recorded after 2026-12-06
-> (second app category, overhead, Perfetto UI cross-check) or team input.
+> Draft status: sections marked **TODO** still need measurements (overhead, Perfetto UI
+> cross-check) or team input.
 
 ## 1. Question
 
@@ -39,7 +39,7 @@ charging"); no stand-in zeros.
 | Battery charge, current, voltage | `android.power` | device | most phones |
 | Power rails (CPU clusters, GPU, display, Wi-Fi, UFS, modem) | `android.power` rails | device, per subsystem | **OEM-specific** (Pixel) |
 | Per-app energy estimate | `batterystats` power model | target UID | all phones; a model, not a measurement |
-| Disk bytes, IO wait, network bytes per UID | `sys_stats`, `sched_blocked_reason`, `network_packets` | device; target | added last; network Android 14+. **TODO: results** |
+| Disk bytes, IO wait, network bytes per UID | `sys_stats`, `sched_blocked_reason`, `network_packets` | device; target | network Android 14+; received bytes per app in section 8 |
 
 **Design rule for features.** We use only (1) device-wide or system-service signals and
 (2) OS-measured totals of the target's processes. We discarded (3) app-internal details
@@ -85,7 +85,7 @@ video estimate.
 |---|---|---|
 | Runs used to choose the thresholds | 13 | 13 (not a test) |
 | Out-of-protocol idle (animated Wikipedia page), not used | 3 | 0 named; all "none of the four" |
-| Held-out protocol runs | **TODO** | **TODO** |
+| Held out, recorded 2026-12-07 (section 8) | 6 | 3 exactly |
 
 For comparison, an earlier three-feature rule (screen updates, media decoder CPU, app CPU)
 set its thresholds on the first two runs of each activity and got 8/8 training and 5/5
@@ -151,15 +151,42 @@ each timed workload. Report task time/score, plus analysis time, RAM and CPU of
 Open one trace in the desktop Perfetto UI and compare target CPU time, process count and
 frame counts with the phone-computed values.
 
-## 8. Second app category (TODO)
+## 8. Held-out runs and other apps
 
-Record a video app (e.g. Bilibili or Xiaohongshu) playing and scrolling a feed, 3 runs each,
-and run the same rules unchanged. Expected risks: in-app decoding (Playback missed),
-autoplaying feeds (Scroll vs Playback).
+Recorded 2026-12-07, after the thresholds were fixed; none was changed afterwards. Labels
+can combine activities; "page load" means the user opens or sends something and waits.
+
+| App and use | Label | Detected | App received (MB) |
+|---|---|---|---|
+| Chrome, static page | Idle | none of the four | 0.04 |
+| Chrome, scrolling | Scroll | Page load + Scroll | 0.04 |
+| Chrome, xkcd "Next" | Page load | Page load | 1.0 |
+| Chrome, video | Playback | Playback | 3.6 |
+| Instagram feed | Page load + Scroll + Playback | all three | 17.9 |
+| Google Maps, panning | Scroll | Page load + Scroll | 10.3 |
+
+| Activity | Found when present | False alarm when absent |
+|---|---|---|
+| Scroll | 3 / 3 | 0 / 3 |
+| Playback | 2 / 2 | 0 / 4 |
+| Page load | 2 / 2 | 2 / 4 |
+| Idle | 0 / 1 | 0 / 5 |
+
+- **Page load is the weakest detector.** It relies on memory churn, which scrolling a long
+  page or panning a map also causes.
+- **Idle missed narrowly:** device CPU was 1.17 cores against a threshold of 1.15; every
+  other idle check passed.
+- **Instagram playback passed only through the audio rail** (20.8 mW); the video decoder
+  rail (18.3 mW) was below its threshold, so a muted feed would probably be missed.
+- **The app on screen may not be the process doing the work.** A run targeting the Gemini
+  app (`com.google.android.apps.bard`) saw 0.02 cores and no network traffic; the
+  conversation ran in `com.google.android.googlequicksearchbox:search`. That run is
+  excluded from the tables above.
+- One run per condition: these results show failure modes, not rates.
 
 ## 9. Limitations
 
-- One phone model, one browser, 13 protocol runs plus 3 out-of-protocol runs; thresholds
+- One phone model; 13 Chrome protocol runs, 3 out-of-protocol runs and 6 held-out runs; thresholds
   were chosen on all 13 and will not transfer unchanged to other phones or apps.
 - Frame data needs Android 12+, and the Playback and Scroll detectors need Pixel power rails.
 - The protocol is manual (human timing); the target is foregrounded by hand.
