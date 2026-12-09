@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="510" viewBox="0 0 2048 510" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <g id="n"><circle r="17" fill="#fff" stroke="#333" stroke-width="2.5"/></g>
+  </defs>
+  <rect width="2048" height="510" fill="#fff"/>
+
+  <!-- Laptop -->
+  <rect x="60" y="60" width="480" height="330" rx="18" fill="#f4f4f4" stroke="#333" stroke-width="3"/>
+  <path d="M60,390 H540 L580,435 H20 Z" fill="#e2e2e2" stroke="#333" stroke-width="3" stroke-linejoin="round"/>
+  <text x="300" y="478" text-anchor="middle" font-size="30" font-weight="bold" fill="#222">Laptop</text>
+  <rect x="90" y="85" width="420" height="285" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+  <text x="300" y="222" text-anchor="middle" font-size="28" fill="#222">Backend</text>
+  <text x="300" y="258" text-anchor="middle" font-size="22" fill="#666">(relay only)</text>
+
+  <!-- Phone -->
+  <rect x="880" y="25" width="1130" height="460" rx="40" fill="#fff" stroke="#333" stroke-width="3"/>
+  <text x="1445" y="54" text-anchor="middle" font-size="26" font-weight="bold" fill="#222">Phone</text>
+  <!-- APK zone -->
+  <rect x="905" y="64" width="1080" height="181" rx="16" fill="#e8f0fb" stroke="#4a78c2" stroke-width="2"/>
+  <text x="1965" y="92" text-anchor="end" font-size="22" fill="#2f5aa0">Profiler APK</text>
+  <!-- Shell zone -->
+  <rect x="905" y="262" width="1080" height="200" rx="16" fill="#fbefe3" stroke="#c27a3a" stroke-width="2"/>
+  <text x="1965" y="295" text-anchor="end" font-size="22" fill="#9a5a20">ADB shell</text>
+
+  <!-- APK boxes -->
+  <g font-size="26" fill="#222" text-anchor="middle">
+    <rect x="935" y="95" width="220" height="110" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1045" y="159">UI</text>
+    <rect x="1290" y="95" width="240" height="110" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1410" y="159">Inference</text>
+    <rect x="1665" y="95" width="220" height="110" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1775" y="159">History</text>
+
+    <!-- Shell boxes -->
+    <rect x="935" y="315" width="200" height="100" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1035" y="373">Perfetto</text>
+    <path d="M1200,315 h80 l30,30 v70 h-110 z" fill="#fff" stroke="#333" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M1280,315 v30 h30" fill="none" stroke="#333" stroke-width="2.5"/>
+    <text x="1255" y="390" font-size="22">trace</text>
+    <rect x="1380" y="315" width="200" height="100" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1480" y="373">SQL</text>
+    <rect x="1650" y="315" width="200" height="100" rx="12" fill="#fff" stroke="#333" stroke-width="2.5"/>
+    <text x="1750" y="373">dumpsys</text>
+  </g>
+
+  <!-- Arrows -->
+  <g fill="none" stroke="#333" stroke-width="3" marker-end="url(#a)">
+    <!-- 1: UI -> backend (HTTP via adb reverse) -->
+    <path d="M935,125 H510"/>
+    <!-- 6: backend -> UI (JSON) -->
+    <path d="M510,180 H935"/>
+    <!-- 7, 8: UI -> Inference -> History -->
+    <path d="M1155,150 H1290"/>
+    <path d="M1530,150 H1665"/>
+    <!-- 2: backend -> Perfetto -->
+    <path d="M510,325 H900 V365 H935"/>
+    <!-- 3: Perfetto -> trace -->
+    <path d="M1135,365 H1200"/>
+    <!-- trace -> SQL -->
+    <path d="M1310,365 H1380"/>
+    <!-- 4: backend -> SQL and dumpsys -->
+    <path d="M510,360 H850 V445 H1480 V415"/>
+    <path d="M1480,445 H1750 V415"/>
+    <!-- 5: SQL, dumpsys -> backend -->
+    <path d="M1750,315 V285 H1480" marker-end="none"/>
+    <path d="M1480,315 V285 H510"/>
+  </g>
+
+  <!-- Step numbers -->
+  <g font-size="20" font-weight="bold" text-anchor="middle" fill="#222">
+    <use href="#n" x="700" y="125"/><text x="700" y="132">1</text>
+    <use href="#n" x="700" y="325"/><text x="700" y="332">2</text>
+    <use href="#n" x="1167" y="335"/><text x="1167" y="342">3</text>
+    <use href="#n" x="700" y="360"/><text x="700" y="367">4</text>
+    <use href="#n" x="700" y="285"/><text x="700" y="292">5</text>
+    <use href="#n" x="700" y="180"/><text x="700" y="187">6</text>
+    <use href="#n" x="1222" y="150"/><text x="1222" y="157">7</text>
+    <use href="#n" x="1597" y="150"/><text x="1597" y="157">8</text>
+  </g>
+</svg>
