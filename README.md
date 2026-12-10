@@ -69,7 +69,7 @@ The profiler guesses what the target app was doing from resource usage alone. It
 - **Page load:** some redrawing plus memory that jumps up and down with each new page.
 - **Idle:** nothing else fired, and CPU, screen updates, power and memory all stay low.
 
-Because the detectors are independent, a run can match several of them at once (n-hot). For example, an Instagram feed is page load + scroll + playback. If a detector's data isn't available on a device, it reports "unavailable" rather than "no". We chose rules over a learned model so that every decision can be explained, and the app shows the path it took for each run. The thresholds come from 13 calibration runs in Chrome. The full decision trees are in [WORKLOAD_CLASSIFER_DESIGN.md](docs/WORKLOAD_CLASSIFER_DESIGN.md).
+Because the detectors are independent, a run can match several of them at once (n-hot). For example, an Instagram feed is page load + scroll + playback. If a detector's data isn't available on a device, that detector is left undecided rather than answering "no". We chose rules over a learned model so that every decision can be explained, and the app shows the path it took for each run. The thresholds come from 13 calibration runs in Chrome. The full decision trees are in [WORKLOAD_CLASSIFER_DESIGN.md](docs/WORKLOAD_CLASSIFER_DESIGN.md).
 
 ### 2.2 Experiments & Results
 

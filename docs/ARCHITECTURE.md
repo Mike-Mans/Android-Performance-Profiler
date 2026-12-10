@@ -90,8 +90,7 @@ unavailable, not zero. No app-internal details such as thread names are used.
 | Idle | no other detector; app CPU < 0.17 cores; device CPU < 1.15 cores; screen updates < 3 /s; battery power < 1560 mW; app PSS range < 134 MiB |
 
 Screen, CPU and RSS values use the middle of the recording (5 s trimmed at each end).
-Power rails exist only on some phones (Pixel). Design notes: `WORKLOAD_CLASSIFER_DESIGN.md`
-(its network-based page-load branch is not implemented).
+Power rails exist only on some phones (Pixel). Decision trees and thresholds: `WORKLOAD_CLASSIFER_DESIGN.md`.
 
 ## Setup from a fresh clone
 
