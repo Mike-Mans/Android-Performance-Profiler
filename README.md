@@ -1,12 +1,10 @@
 # General-Purpose Android Performance Profiler
 
-<!-- TODO: one-line tagline, a screenshot or GIF of the app, and links to the Report, Slides, Demo video and Quick start (§3). -->
-
 ## 1. Overview
 
 ### 1.1 Introduction
 
-<!-- TODO (Michael): the problem, what the profiler measures, what it produces, supported devices, 4–5 feature bullets. -->
+This project aims to build a General-Purpose Android Performance Profiler that can reliably track how Android applications use CPU, memory, and battery resources and then make inferences about workloads running on the application. Our investigation leads us to measure consistent patterns across different workloads. The profiler runs on stock, non-rooted phones and requires no modification to the profiled app. It records system-wide traces through the ADB shell user and analyzes them on the device with Perfetto and SQL. A rule-based multi-hot classifier calibrated on 13 Chrome runs matched 3 of 6 held-out runs exactly and detected scroll and playback in every run that contained them.
 
 ### 1.2 Repo Layout
 
@@ -17,7 +15,8 @@
 ├── on_device/      Perfetto trace config and the SQL queries that run on the phone
 ├── schema/         JSON Schema for an exported run (the shared data format)
 ├── scripts/        One-off tools: build Trace Processor, check the rules, USB demo
-├── docs/           Architecture, classifier design, report draft, diagrams
+├── data/runs/      The recorded runs behind the results in §2.2
+├── docs/           Architecture, classifier design, project report, slides and checkpoints
 └── .github/        CI that builds the APK on every push to main
 ```
 
@@ -26,11 +25,12 @@
 - **`on_device/`** has `cpu_mem.pbtxt`, which tells Perfetto what to record, plus one `.sql` file per metric (CPU, frames, memory, battery and power rails, disk IO, network). The queries run on the phone, so the trace never leaves it.
 - **`schema/run.schema.json`** describes what a saved run looks like, including why any value is missing. The app's database, JSON export and CSV export all follow it.
 - **`scripts/`** has `build_trace_processor.sh`, which cross-compiles Perfetto's query engine for the phone; `check_detectors.py` and `derive_rules.py`, which re-run the classifier on an exported dataset; and `run_usb_demo.py`, an end-to-end smoke test over USB.
-- **`docs/`** has [ARCHITECTURE.md](docs/ARCHITECTURE.md) (setup and full data flow), [WORKLOAD_CLASSIFER_DESIGN.md](docs/WORKLOAD_CLASSIFER_DESIGN.md) (the detector decision trees), and the report draft.
+- **`data/runs/`** has the exported calibration and held-out runs (sanitized), so the results can be re-checked without a phone.
+- **`docs/`** has [arch/ARCHITECTURE.md](docs/arch/ARCHITECTURE.md) (setup and full data flow) with the architecture diagram, [WORKLOAD_CLASSIFER_DESIGN.md](docs/WORKLOAD_CLASSIFER_DESIGN.md) (the detector decision trees), and in [project/](docs/project/) the final report, the slides, the project roadmap and the checkpoint reports.
 
 ### 1.3 Profiler Architecture
 
-![Profiler architecture](docs/architecture.svg)
+![Profiler architecture](docs/arch/architecture.svg)
 
 The laptop is only a relay. Recording, querying and analysis all happen on the phone, split between the shell user (which can run system tools) and the sandboxed profiler app (which can't).
 
@@ -73,17 +73,30 @@ Because the detectors are independent, a run can match several of them at once (
 
 ### 2.2 Experiments & Results
 
-<!-- TODO: confirm numbers against the final report; values below are from docs/REPORT_DRAFT.md. -->
-
-**Setup:** Pixel 9a, Android 16, wireless ADB, phone unplugged. Each run lasts about 60 s, and 5 s is trimmed from each end.
+**Setup:** Pixel 9a, Android 16 (SDK 36), wireless ADB, phone unplugged, all other apps closed. Each run lasts about 60–100 s, and 5 s is trimmed from each end. Both datasets are in [data/runs/](data/runs/).
 
 **Datasets**
 
 | Set | Apps | Runs | Used for |
 |---|---|---|---|
-| Calibration | Chrome (4 workloads) | 13 | Choosing thresholds |
-| Out-of-protocol idle | Chrome (animated page) | 3 | Stress test |
-| Held-out | Chrome, Instagram, Google Maps | 6 | Evaluation (thresholds frozen) |
+| Calibration (Dec 4) | Chrome: idle, page load, scroll, playback | 4 + 3 + 3 + 3 = 13 | Choosing thresholds |
+| Held-out (Dec 7) | Chrome (4), Instagram, Google Maps | 6 | Evaluation (thresholds frozen) |
+
+The Chrome workloads were: a Project Gutenberg page left open (idle), tapping *Next* on xkcd (page load), scrolling a long Gutenberg page (scroll), and a video (playback). In Instagram we browsed a feed with video, and in Google Maps we panned the map.
+
+**Key metrics by workload (calibration, median)**
+
+| Metric | Idle | Page load | Scroll | Playback |
+|---|---|---|---|---|
+| Screen updates /s | 0.0 | 8.0 | 54.2 | 59.9 |
+| App CPU (cores) | 0.095 | 0.291 | 0.497 | 1.014 |
+| Peak RSS, Chrome main process (MiB) | 355.1 | 453.0 | 464.0 | 423.1 |
+| Peak PSS, Chrome main process (MiB) | 290.5 | 325.7 | 346.9 | 340.8 |
+| Device charge (mAh/min) | 4.6 | 4.6 | 8.9 | 6.8 |
+| Modeled app charge (mAh/run) | 1.9 | 2.3 | 2.7 | 4.4 |
+| Display rail (mW) | 391 | 352 | 395 | 213 |
+
+Device charge and the display rail are device-wide; the charge counter moves in steps of about 2.5 mAh on this phone. Modeled app charge is Android's `batterystats` estimate for Chrome.
 
 **Held-out classification**
 
@@ -105,44 +118,106 @@ Because the detectors are independent, a run can match several of them at once (
 | Scroll | 3 / 3 | 0 / 3 |
 | Playback | 2 / 2 | 0 / 4 |
 
-**Key metrics by workload (calibration, median)**
+Three of six runs matched exactly, and scroll and playback were found in every run that had them with no false alarms. The misses:
 
-| Metric | Idle | Page load | Scroll | Playback |
-|---|---|---|---|---|
-| Screen updates /s | | | | |
-| App CPU (cores) | | | | |
-| Device charge (mAh/min) | | | | |
-| Display rail (mW) | | | | |
-
-<!-- TODO: one chart (e.g. per-workload CPU or power), and overhead results once measured. -->
+- **Chrome idle:** device CPU was 1.17 cores, just over the 1.15 threshold.
+- **Chrome scroll:** also reported as page load even though Chrome received only 0.04 MB. The gap between page load and scroll in the calibration data is too narrow.
+- **Maps panning:** reported as page load + scroll. Maps received 10.3 MB of new tiles while panning, so "page load" is arguably right, and the whole-run label is what's ambiguous.
+- **Instagram:** playback was caught only by the audio rail; the video rail (18.3 mW) stayed under 29 mW.
 
 **Known limitations**
 
-- One phone model and a small dataset, so the thresholds won't transfer unchanged to other phones or apps.
+- One phone model and a small dataset (13 + 6 runs, each held-out case recorded once), so the thresholds won't transfer unchanged to other phones or apps.
 - Playback and scroll rely on Pixel power rails. Frame data needs Android 12+, and per-app network data needs Android 14+.
-- Observer effect: the backend's `dumpsys meminfo` every 5 s shows up as CPU spikes in the target app.
+- Observer effect: the backend's `dumpsys meminfo` every 5 s wakes Chrome threads about 1.3 s later, which may be why idle Chrome went over the CPU threshold.
+- Labels cover the whole run, so apps doing several things at once (Maps loading tiles while panning) can't be scored precisely.
 
 ## 3. Getting Started
 
 ### 3.1 Prerequisites
 
-Hardware (Pixel 9a or the emulator), Android SDK and ADB, JDK 21, and the Python version.
+- **Phone:** Android 11+ with Developer options and **Wireless debugging** enabled (Settings → System → Developer options). Tested on a Pixel 9a with Android 16. Frame data needs Android 12+, per-app network data needs 14+, and the playback and scroll detectors need power rails (Pixel phones).
+- **Laptop:** macOS or Linux (tested on macOS, Apple silicon), on the **same Wi-Fi network** as the phone. Guest networks with client isolation block wireless debugging.
+- **Android SDK** with platform-tools (`adb`) and the API 34 platform.
+- **JDK 17 or 21** for Gradle. Newer JDKs (e.g. Android Studio's bundled JDK 25) are too new.
+- **Python 3.11+** (we use 3.13).
 
 ### 3.2 Installation
 
-Build and install the APK, then set up the backend.
+All of this runs on the laptop.
+
+1. **Backend**
+
+   ```bash
+   python3 -m venv backend/.venv
+   backend/.venv/bin/pip install -r backend/requirements-dev.txt
+   backend/.venv/bin/python -m pytest -q backend        # smoke test, no phone needed
+   ```
+
+2. **Trace Processor for the phone.** Builds `trace_processor_shell` for ARM64 from the pinned Perfetto revision `936f1383538f2858707a1c35faff6c6809f68503`. The first build downloads the Android toolchains and takes a while.
+
+   ```bash
+   cd scripts && ./build_trace_processor.sh && cd ..
+   # output: scripts/perfetto-src/out/android/trace_processor_shell
+   ```
+
+3. **APK**
+
+   ```bash
+   cd app
+   JAVA_HOME=<jdk17-or-21> ANDROID_HOME=<sdk> ./gradlew testDebugUnitTest assembleDebug
+   cd ..
+   # output: app/build/outputs/apk/debug/app-debug.apk
+   ```
 
 ### 3.3 Usage
 
-Connect over USB, wireless ADB or the emulator, run a profiling session, then view or export run history.
+1. **Start the backend.** It listens on `127.0.0.1:9095` only; don't expose it on the LAN.
+
+   ```bash
+   PROFILER_ADB="$ANDROID_HOME/platform-tools/adb" backend/.venv/bin/python backend/server.py
+   ```
+
+2. **Pair and connect over wireless ADB.** On the phone, open Wireless debugging and note the IP address and port on the main screen (`connect_port`). Tap **Pair device with pairing code** and note the pairing port and six-digit code. Then, from another terminal:
+
+   ```bash
+   curl -X POST http://127.0.0.1:9095/devices/connect \
+     -H 'Content-Type: application/json' \
+     -d '{"host": "192.168.1.23", "connect_port": 37099, "pairing_port": 41235, "pairing_code": "123456"}'
+   ```
+
+   The response gives the device `serial` and should show `"connected": true, "reverse": true`. The backend pairs, connects, and runs `adb reverse tcp:9095` so the app can reach it at `127.0.0.1:9095`. Pairing is needed only once per laptop; to reconnect later, send just `host` and `connect_port`. You can also use the form at <http://127.0.0.1:9095/docs>.
+
+3. **One-time phone setup** (over the same wireless connection):
+
+   ```bash
+   adb -s <serial> push scripts/perfetto-src/out/android/trace_processor_shell /data/local/tmp/pp_week1_trace_processor
+   adb -s <serial> shell chmod 755 /data/local/tmp/pp_week1_trace_processor
+   adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+4. **Record a run.** Open **Performance Profiler** on the phone, pick the target app and a workload label, and tap **Start recording**. Switch to the target, do the workload, come back and tap **Stop recording**. The trace is queried on the phone, and the results, charts and inferred workload appear in the app.
+
+5. **History and export.** Every run is saved under **History**, where you can re-open its charts or export runs as JSON or CSV (**Export…**, optionally with raw data).
 
 ### 3.4 Reproducing the Experiments
 
-The exact commands or scripts that regenerate the dataset and results, and where the output goes. *Purpose: replication, kept separate from everyday use.*
+The runs behind §2.2 are in [data/runs/](data/runs/) (APK exports with raw data, format in `schema/run.schema.json`). To re-run the detectors on the calibration set:
+
+```bash
+python3 scripts/check_detectors.py data/runs/chrome-calibration-13-runs.json   # prints 13 / 13
+```
+
+Only the Python standard library is needed. The script assumes the target is Chrome on our phone (UID `u0a213`), so the held-out results in §2.2 come from the APK itself: run on `heldout-6-runs.json`, the script misses Instagram's playback and scores 2 / 6 instead of 3 / 6. To record new data, follow §3.3 and export from History with raw data included.
 
 ### 3.5 Troubleshooting
 
-Known quirks such as the duplicate mDNS entries in wireless ADB and the JDK version. Keep it as a short list.
+- **Phone listed twice in `adb devices`** (as `IP:port` and as an `adb-…._adb-tls-connect._tcp` mDNS entry): the app needs exactly one device. `/devices/connect` keeps the mDNS entry automatically; if two remain, run `adb kill-server; ADB_MDNS_AUTO_CONNECT=0 adb start-server` and connect again.
+- **`/devices/connect` returns 502 with `"paired": true`:** the pairing worked but connecting failed, and the code is used up. Retry with only `host` and `connect_port`.
+- **`"reverse": false`, or the app can't reach the backend:** run `adb -s <serial> reverse tcp:9095 tcp:9095`. Re-run `/devices/connect` whenever the phone drops off Wi-Fi.
+- **Connect times out:** the connect port changes each time Wireless debugging is toggled, so re-read it. Check that both devices are on the same network.
+- **`adb` not found by the backend:** set `PROFILER_ADB` to its full path (as in §3.3) or edit `backend/config.toml`.
+- **Gradle fails on JDK version:** point `JAVA_HOME` at JDK 17 or 21.
 
 ## 4. Team & Acknowledgments
 
@@ -154,5 +229,6 @@ We also thank the developers of the open-source tools this project builds on, in
 
 ## More Info
 
-- Please see the **Project Final Report** here: TODO
-- Please see the **Project Final Slides** here: TODO
+- Please see the **Project Final Report** here: [docs/project/report.pdf](docs/project/report.pdf)
+- Please see the **Project Final Slides** here: [docs/project/presentation.pdf](docs/project/presentation.pdf)
+- Project roadmap and checkpoint reports: [docs/project/](docs/project/)
