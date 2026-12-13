@@ -90,8 +90,7 @@ unavailable, not zero. No app-internal details such as thread names are used.
 | Idle | no other detector; app CPU < 0.17 cores; device CPU < 1.15 cores; screen updates < 3 /s; battery power < 1560 mW; app PSS range < 134 MiB |
 
 Screen, CPU and RSS values use the middle of the recording (5 s trimmed at each end).
-Power rails exist only on some phones (Pixel). Design notes: `WORKLOAD_CLASSIFER_DESIGN.md`
-(its network-based page-load branch is not implemented).
+Power rails exist only on some phones (Pixel). Decision trees and thresholds: [WORKLOAD_CLASSIFER_DESIGN.md](../WORKLOAD_CLASSIFER_DESIGN.md).
 
 ## Setup from a fresh clone
 
@@ -130,7 +129,7 @@ Developer options enabled, phone and laptop on the same Wi-Fi.
    adb install -r build/outputs/apk/debug/app-debug.apk
    ```
 
-4. **Connect the phone over wireless ADB**: see "Wireless ADB" in the README
+4. **Connect the phone over wireless ADB**: see §3.3 of the [README](../../README.md)
    (`POST /devices/connect` at <http://127.0.0.1:9095/docs>). The bridge sets up
    `adb reverse` so the APK reaches it. Unplug USB before measuring.
 

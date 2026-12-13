@@ -17,7 +17,7 @@ against recordings whose activity is known.
 
 ## 2. System
 
-See `docs/ARCHITECTURE.md` for the diagram. In short: the APK is the user interface,
+See `docs/arch/ARCHITECTURE.md` for the diagram. In short: the APK is the user interface,
 analysis engine and permanent store; a thin laptop bridge uses wireless ADB only to start
 Perfetto and to run our SQL with a pinned `trace_processor_shell` **on the phone**. The
 trace never leaves the phone; the bridge relays small CSVs unchanged. The APK computes
@@ -77,7 +77,7 @@ middle of each recording (5 s trimmed at each end, where we switch apps).
 ### 4.3 Classifier and validation
 
 The APK (`Behavior.kt`) runs four independent detectors, one per activity, and reports
-every one that fires, so mixed use can be named (rules in `docs/ARCHITECTURE.md`). They combine
+every one that fires, so mixed use can be named (rules in `docs/arch/ARCHITECTURE.md`). They combine
 screen updates, CPU, memory changes, battery power, Pixel power rails and the batterystats
 video estimate.
 
